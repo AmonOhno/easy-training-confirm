@@ -140,13 +140,13 @@ final class RunTracker {
     // MARK: イヤホン操作
 
     private func handle(_ command: RemoteCommand) {
+        // 1回押しは、状態に応じて開始・一時停止・再開を切り替える
         switch (command, recorder.state) {
-        case (.togglePlayPause, .idle), (.play, .idle):
+        case (.primary, .idle):
             start()
-        case (.togglePlayPause, .running), (.togglePlayPause, .autoResting),
-             (.pause, .running), (.pause, .autoResting):
+        case (.primary, .running), (.primary, .autoResting):
             pause()
-        case (.togglePlayPause, .paused), (.play, .paused):
+        case (.primary, .paused):
             resume()
         case (.nextTrack, .running), (.nextTrack, .autoResting), (.nextTrack, .paused):
             announceStatus()

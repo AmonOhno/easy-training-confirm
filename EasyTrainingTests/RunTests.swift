@@ -210,3 +210,32 @@ struct SpeechTextTests {
                 == "走行時間 10分。距離 2.1キロ。")
     }
 }
+
+@Suite("イヤホン操作の重複除去")
+struct RemoteCommandDebouncerTests {
+    @Test("1回押しで続けて届いた命令は1つにまとめる")
+    func mergesDuplicatePresses() {
+        var debouncer = RemoteCommandDebouncer(interval: 1.0)
+        // 1回押し：「切り替え」と「再生」がほぼ同時に届く
+        #expect(debouncer.accept(.primary, at: date(0)))
+        #expect(!debouncer.accept(.primary, at: date(0.05)))
+        // 次の1回押し（数秒後）は受け付ける
+        #expect(debouncer.accept(.primary, at: date(5)))
+        #expect(!debouncer.accept(.primary, at: date(5.3)))
+    }
+
+    @Test("種類の違う操作はまとめない")
+    func keepsDifferentCommands() {
+        var debouncer = RemoteCommandDebouncer(interval: 1.0)
+        #expect(debouncer.accept(.primary, at: date(0)))
+        #expect(debouncer.accept(.nextTrack, at: date(0.2)))
+        #expect(debouncer.accept(.previousTrack, at: date(0.4)))
+    }
+
+    @Test("間隔ちょうどで次の操作を受け付ける")
+    func acceptsAfterInterval() {
+        var debouncer = RemoteCommandDebouncer(interval: 1.0)
+        #expect(debouncer.accept(.primary, at: date(0)))
+        #expect(debouncer.accept(.primary, at: date(1.0)))
+    }
+}
