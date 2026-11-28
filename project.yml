@@ -27,9 +27,9 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
-        NSLocationWhenInUseUsageDescription: ランニング中の距離・ペース・ルートを計測するために位置情報を使用します。
-        NSLocationAlwaysAndWhenInUseUsageDescription: 画面をロックしている間もランニングを計測し続けるために位置情報を使用します。
+        NSLocationWhenInUseUsageDescription: ランニング中の距離・ペース・ルートを計測するために位置情報を使用します。画面をロックしている間も計測を続けます。
         NSMotionUsageDescription: ランニング中の停止（レスト）を自動で検知するためにモーションデータを使用します。
+        # location: 画面ロック中の計測 / audio: 画面ロック中の音声案内とイヤホン操作
         UIBackgroundModes:
           - location
           - audio

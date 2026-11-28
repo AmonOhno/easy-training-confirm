@@ -18,12 +18,12 @@ struct HistoryView: View {
                             .dateTime.month().day().weekday().hour().minute()
                         ))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.textSecondary)
                         HStack(spacing: 12) {
                             Text(Format.distance(session.totalDistanceMeters))
                             Text(Format.clock(session.runTime))
                             Text("レスト \(Format.clock(session.restTime))")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.textSecondary)
                         }
                         .font(.subheadline)
                         .monospacedDigit()
@@ -37,6 +37,7 @@ struct HistoryView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .themedList()
             .overlay {
                 if sessions.isEmpty {
                     ContentUnavailableView(

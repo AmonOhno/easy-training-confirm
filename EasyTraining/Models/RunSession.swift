@@ -8,6 +8,8 @@ enum SegmentType: String, Codable {
 
 /// 区間がどうやって作られたか。
 enum SegmentOrigin: String, Codable {
+    /// フリーランの通常の走行
+    case free
     /// メニューのステップどおり
     case planned
     /// 停止を自動検知して作られた（信号待ちなど）

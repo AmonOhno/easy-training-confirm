@@ -71,7 +71,7 @@ struct StepEditorView: View {
                         LabeledContent("合計", value: Format.compactDuration(totalSeconds))
                     case .manual:
                         Text("ボタンかイヤホンの操作で次のステップに進みます")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.textSecondary)
                     }
                 }
 
@@ -103,6 +103,7 @@ struct StepEditorView: View {
                 }
             }
             .monospacedDigit()
+            .themedList()
             // 「速いほう ≦ 遅いほう」を保つ
             .onChange(of: fastestPace) { _, newValue in
                 if slowestPace < newValue { slowestPace = newValue }

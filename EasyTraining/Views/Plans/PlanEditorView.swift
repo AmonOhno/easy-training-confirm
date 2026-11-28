@@ -29,7 +29,7 @@ struct PlanEditorView: View {
                 Section {
                     if draft.items.isEmpty {
                         Text("下のボタンからステップを追加してください")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.textSecondary)
                     }
                     ForEach(draft.items) { item in
                         itemRow(item)
@@ -48,6 +48,7 @@ struct PlanEditorView: View {
                 }
             }
             .listStyle(.insetGrouped)
+            .themedList()
             .navigationTitle(isNew ? "新しいメニュー" : "メニューを編集")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
