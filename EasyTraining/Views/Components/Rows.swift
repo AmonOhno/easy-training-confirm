@@ -8,10 +8,10 @@ struct PlanRow: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(plan.name)
                 .font(.headline)
-                .foregroundStyle(.primary)
+                .foregroundStyle(Theme.textPrimary)
             Text(plan.summaryText)
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.textSecondary)
         }
         .padding(.vertical, 4)
     }
@@ -28,10 +28,10 @@ struct StepRow: View {
                 .foregroundStyle(.tint)
             VStack(alignment: .leading, spacing: 2) {
                 Text(step.kind.displayName)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Theme.textPrimary)
                 Text(step.detailText)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.textSecondary)
             }
         }
         .padding(.vertical, 2)

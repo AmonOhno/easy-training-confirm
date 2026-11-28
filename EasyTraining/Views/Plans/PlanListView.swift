@@ -21,6 +21,7 @@ struct PlanListView: View {
                 .onMove(perform: move)
             }
             .listStyle(.insetGrouped)
+            .themedList()
             .overlay {
                 if plans.isEmpty {
                     ContentUnavailableView(

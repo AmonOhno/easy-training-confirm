@@ -1,68 +1,100 @@
 import SwiftData
 import SwiftUI
 
-/// ランタブのトップ。フリーランかメニューランを選んで開始する。
+/// ランタブのトップ。フリーランの開始と、音声案内・イヤホン操作の設定。
 struct RunHomeView: View {
+    @Environment(RunTracker.self) private var tracker
     @Query(sort: \StoredPlan.sortOrder) private var plans: [StoredPlan]
-    @State private var showsNotReady = false
+    @State private var showsMenuRunNotReady = false
 
     var body: some View {
+        @Bindable var tracker = tracker
+
         NavigationStack {
             List {
                 Section {
-                    Button(action: start) {
-                        HStack(spacing: 16) {
-                            Image(systemName: "play.circle.fill")
-                                .font(.system(size: 44))
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("フリーランを開始")
-                                    .font(.headline)
-                                    .foregroundStyle(.primary)
-                                Text("時間・距離・ペースを計測")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(.vertical, 8)
+                    Button("フリーランを開始", systemImage: "play.fill") {
+                        tracker.start()
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .listRowInsets(EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16))
+                    .listRowBackground(Color.clear)
+                    .accessibilityHint("時間・距離・ペースの計測を始めます")
+                } footer: {
+                    Text(tracker.earphoneControlEnabled
+                         ? "イヤホンのボタンを1回押しても開始できます。走行とレストは自動で分けて記録します。"
+                         : "走行とレストは自動で分けて記録します。")
+                        .foregroundStyle(Theme.textSecondary)
+                }
+
+                Section {
+                    Toggle("イヤホンのボタンで操作", isOn: $tracker.earphoneControlEnabled)
+                    if tracker.earphoneControlEnabled {
+                        LabeledContent("1回押し", value: "開始・一時停止・再開")
+                        LabeledContent("2回押し", value: "現在の状況を読み上げ")
+                        LabeledContent("3回押し", value: "終了（一時停止中のみ）")
                     }
                 } header: {
-                    Text("フリーラン")
+                    Text("イヤホン操作")
                 } footer: {
-                    Text("▶︎ を押すだけ。走行とレストは自動で分けて記録します。")
+                    Text("オンにすると、アプリを開いている間とラン中は、イヤホンのボタンでこのアプリを操作できます。そのかわり、ほかのアプリで再生中の音楽は止まります（iOS の仕様）。音楽を聴きながら走るときはオフにしてください。音声案内は音楽の音量を一時的に下げて流れます。")
+                        .foregroundStyle(Theme.textSecondary)
+                }
+
+                Section {
+                    Picker("距離の読み上げ", selection: $tracker.distanceAnnouncementMeters) {
+                        Text("オフ").tag(0.0)
+                        Text("500 m ごと").tag(500.0)
+                        Text("1 km ごと").tag(1000.0)
+                        Text("2 km ごと").tag(2000.0)
+                    }
+                    Picker("時間の読み上げ", selection: $tracker.timeAnnouncementSeconds) {
+                        Text("オフ").tag(0.0)
+                        Text("5分ごと").tag(300.0)
+                        Text("10分ごと").tag(600.0)
+                        Text("15分ごと").tag(900.0)
+                    }
+                } header: {
+                    Text("音声案内")
+                } footer: {
+                    Text("開始・一時停止・再開・レスト・終了の合図は、常に読み上げます。VoiceOver を使っている場合は、VoiceOver の声と速さで読み上げます。")
+                        .foregroundStyle(Theme.textSecondary)
                 }
 
                 Section {
                     if plans.isEmpty {
                         Text("メニュータブでメニューを作成してください")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.textSecondary)
                     }
                     ForEach(plans) { stored in
-                        Button(action: start) {
+                        Button {
+                            showsMenuRunNotReady = true
+                        } label: {
                             HStack {
                                 PlanRow(plan: stored.plan)
                                 Spacer()
                                 Image(systemName: "play.fill")
+                                    .foregroundStyle(Theme.accent)
+                                    .accessibilityHidden(true)
                             }
                         }
                     }
                 } header: {
                     Text("メニューラン")
                 } footer: {
-                    Text("選んだメニューを音声案内に従って進めます。")
+                    Text("選んだメニューを音声案内に従って進めます（Step 4 で対応予定）。")
+                        .foregroundStyle(Theme.textSecondary)
                 }
             }
             .listStyle(.insetGrouped)
+            .themedList()
             .navigationTitle("ラン")
-            .alert("準備中", isPresented: $showsNotReady) {
+            .onAppear { tracker.prepareLocation() }
+            .alert("準備中", isPresented: $showsMenuRunNotReady) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text("計測機能は次のステップ（Step 2）で実装します。")
+                Text("メニューランは Step 4 で実装します。")
             }
         }
-    }
-
-    private func start() {
-        // TODO: Step 2 で RunTracker を使った計測画面へ遷移する
-        showsNotReady = true
     }
 }
