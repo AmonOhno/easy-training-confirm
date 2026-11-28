@@ -11,36 +11,38 @@
 
 | 項目 | 方針 |
 |---|---|
-| 対象 OS | **iOS 14.0 以降**（iPhone のみ） |
+| 対象 OS | **iOS 18.0 以降**（iPhone のみ。開発者の端末は iOS 27） |
 | Apple Watch | 今回は対応しない（今後の機能追加で対応） |
 | 先に作る機能 | **ランニング** → 筋トレ |
-| UI | SwiftUI（iOS 14 で使える API に限る） |
+| 言語・UI | Swift 6、SwiftUI |
+| 保存 | SwiftData |
+| テスト | Swift Testing |
 | プロジェクト管理 | XcodeGen（`project.yml` から `.xcodeproj` を生成） |
 
-### iOS 14 対応で気をつけること
+iOS 18 にした理由：下の表の API がすべて使え、古めの端末にも入れられるため。iOS 26 以降の新しい API が必要になったら、`if #available` で使うか、対象 OS を上げる。
 
-Xcode 26 が公式にサポートする最小デプロイターゲットは iOS 15 です。iOS 14 対象でもビルドや実機での動作確認はできますが、App Store への提出が通るかは不確実です。
-iOS 14 が動く iPhone はすべて iOS 15 に更新できるので、**公開前に最小 OS を iOS 15 へ上げる**ことも選択肢に入れておきます（iOS 14 で使える API だけで書いていれば、コードの修正は不要）。
+## 使用する API
 
-| 使いたい機能 | 必要な OS | iOS 14 での代わり |
+| 目的 | API | 必要な OS |
 |---|---|---|
-| SwiftData | 17 | Codable + JSON ファイル（必要になったら Core Data） |
-| NavigationStack | 16 | NavigationView |
-| iPhone 単体の HKWorkoutSession | 17 | ラン終了後に HKWorkoutBuilder で HealthKit に保存 |
-| Swift Charts | 16 | 自作のグラフ、または後回し |
-| SwiftUI Map の軌跡表示 | 17 | MKMapView を UIViewRepresentable で包む |
-| Live Activity | 16.1 | `if #available` で対応 OS のみ有効化 |
-| App Intents（Siri、アクションボタン） | 16 | `if #available` で対応 OS のみ有効化 |
-| `.task`、`dismiss` など | 15 | `onAppear`、`presentationMode` |
+| 画面 | SwiftUI（NavigationStack、`Tab`、ContentUnavailableView） | 16〜18 |
+| 状態管理 | Observation（`@Observable`） | 17 |
+| 保存 | SwiftData（`@Model`、`@Query`） | 17 |
+| 距離・ペース・ルート | CoreLocation の `CLLocationUpdate.liveUpdates()`（async で位置を受け取る） | 17 |
+| 画面ロック中の計測 | `CLBackgroundActivitySession` | 17 |
+| 停止（レスト）の検知、ケイデンス | CoreMotion（CMMotionActivityManager / CMPedometer） | — |
+| ワークアウトの記録 | HealthKit の HKWorkoutSession + HKLiveWorkoutBuilder（iPhone 単体で使える） | 17 |
+| 音声案内 | AVSpeechSynthesizer + AVAudioSession（`.duckOthers` で音楽の音量を一時的に下げる） | — |
+| ルートの地図 | SwiftUI Map + MapPolyline | 17 |
+| グラフ（ペース推移など） | Swift Charts | 16 |
+| ロック画面・Dynamic Island | ActivityKit（Live Activity） | 16.1 |
+| Siri・アクションボタン・ショートカット | App Intents | 16 |
 
-## 使用するフレームワーク
+### SwiftData の使い方
 
-| 目的 | フレームワーク |
-|---|---|
-| 距離・ペース・ルート | CoreLocation |
-| 停止（レスト）の検知、ケイデンス | CoreMotion（CMMotionActivityManager / CMPedometer） |
-| 音声案内 | AVSpeechSynthesizer + AVAudioSession（`.duckOthers` で音楽の音量を一時的に下げる） |
-| ヘルスケア連携 | HealthKit |
+メニューのステップや区間は、関連値つき enum を含む入れ子構造になっている。これを SwiftData の属性として直接持たせると扱いが不安定になりやすいので、次のように分ける。
+- 一覧・並べ替え・集計に使う項目（名前、日時、距離など）は普通の属性
+- 入れ子の中身（ステップ、区間、ルート）は JSON にした Data として保存し、画面とロジックでは値型（`TrainingPlan` / `RunSession`）に戻して使う
 
 ## 機能
 
@@ -99,11 +101,11 @@ RunSession ─< RunSegment(type: run/rest, origin: planned/autoDetected/manual,
                           予定の終了条件, 実績の時間・距離)
 ```
 
-- `RunTracker`：CoreLocation と CoreMotion から距離・時間・ペースを計算し、停止を検知する
+- `RunTracker`（`@Observable`）：CoreLocation（`CLLocationUpdate.liveUpdates()`）と CoreMotion から距離・時間・ペースを計算し、停止を検知する
 - `GuidedSessionEngine`（ランニングと筋トレで共通）：展開済みのステップ（`TrainingPlan.flattenedSteps()`）を順に進め、音声案内とカウントダウンを受け持つ
   - ランニング：距離・時間の条件に達したら自動で次へ
   - 筋トレ：タップやイヤホン操作で次へ
-- `TrainingStore`：保存の窓口。画面はここの API だけを使うので、保存方式を後から置き換えやすい
+- `StoredPlan` / `StoredRunSession`（SwiftData）：保存用のモデル。画面は `@Query` で読み、値型に戻して使う
 
 ## 進め方
 
@@ -113,11 +115,11 @@ RunSession ─< RunSegment(type: run/rest, origin: planned/autoDetected/manual,
 4. **Step 4**：`GuidedSessionEngine` とメニューラン
 5. **Step 5**：筋トレのメニュー（同じエンジンを使う）
 6. **Step 6**：履歴の詳細（ルート地図、区間ごとの表示）、HealthKit 連携
-7. **Step 7**：Live Activity、App Intents（iOS 16 以降のみ）
+7. **Step 7**：Live Activity、App Intents
 8. 将来：Apple Watch 対応
 
 ## リスク
 
-- **バックグラウンドでの計測**：Background Location が必須。電池消費を抑えるため `activityType = .fitness` を指定し、精度を調整する
+- **バックグラウンドでの計測**：`CLBackgroundActivitySession` と HKWorkoutSession で計測を続ける。電池消費は実機で確認する
 - **レスト判定の誤検知**：しきい値を設定で変えられるようにし、手動の一時停止も残す
 - **実機での確認が必要**：GPS とモーションはシミュレータでは十分に確認できない

@@ -1,17 +1,15 @@
+import SwiftData
 import SwiftUI
 
 /// ランタブのトップ。フリーランかメニューランを選んで開始する。
 struct RunHomeView: View {
-    @EnvironmentObject private var store: TrainingStore
+    @Query(sort: \StoredPlan.sortOrder) private var plans: [StoredPlan]
     @State private var showsNotReady = false
 
     var body: some View {
-        NavigationView {
+        NavigationStack {
             List {
-                Section(
-                    header: Text("フリーラン"),
-                    footer: Text("▶︎ を押すだけ。走行とレストは自動で分けて記録します。")
-                ) {
+                Section {
                     Button(action: start) {
                         HStack(spacing: 16) {
                             Image(systemName: "play.circle.fill")
@@ -19,46 +17,48 @@ struct RunHomeView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("フリーランを開始")
                                     .font(.headline)
-                                    .foregroundColor(.primary)
+                                    .foregroundStyle(.primary)
                                 Text("時間・距離・ペースを計測")
                                     .font(.subheadline)
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(.secondary)
                             }
                         }
                         .padding(.vertical, 8)
                     }
+                } header: {
+                    Text("フリーラン")
+                } footer: {
+                    Text("▶︎ を押すだけ。走行とレストは自動で分けて記録します。")
                 }
 
-                Section(
-                    header: Text("メニューラン"),
-                    footer: Text("選んだメニューを音声案内に従って進めます。")
-                ) {
-                    if store.plans.isEmpty {
+                Section {
+                    if plans.isEmpty {
                         Text("メニュータブでメニューを作成してください")
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
-                    ForEach(store.plans) { plan in
+                    ForEach(plans) { stored in
                         Button(action: start) {
                             HStack {
-                                PlanRow(plan: plan)
+                                PlanRow(plan: stored.plan)
                                 Spacer()
                                 Image(systemName: "play.fill")
                             }
                         }
                     }
+                } header: {
+                    Text("メニューラン")
+                } footer: {
+                    Text("選んだメニューを音声案内に従って進めます。")
                 }
             }
-            .listStyle(InsetGroupedListStyle())
+            .listStyle(.insetGrouped)
             .navigationTitle("ラン")
-            .alert(isPresented: $showsNotReady) {
-                Alert(
-                    title: Text("準備中"),
-                    message: Text("計測機能は次のステップ（Step 2）で実装します。"),
-                    dismissButton: .default(Text("OK"))
-                )
+            .alert("準備中", isPresented: $showsNotReady) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("計測機能は次のステップ（Step 2）で実装します。")
             }
         }
-        .navigationViewStyle(StackNavigationViewStyle())
     }
 
     private func start() {

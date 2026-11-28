@@ -4,11 +4,11 @@ name: EasyTraining
 options:
   bundleIdPrefix: com.example
   deploymentTarget:
-    iOS: "14.0"
+    iOS: "18.0"
   developmentLanguage: ja
 settings:
   base:
-    SWIFT_VERSION: "5.0"
+    SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     # 実機で動かすときは Xcode の Signing & Capabilities で自分の Team を選んでください

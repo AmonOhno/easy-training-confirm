@@ -3,8 +3,8 @@
 ランニングと筋トレの記録を「押すだけ・聞くだけ」にする iPhone アプリ。
 開発方針は [docs/PLAN.md](docs/PLAN.md) を参照。
 
-- 対象：iOS 14.0 以降（iPhone）
-- 構成：SwiftUI、Codable + JSON での保存
+- 対象：iOS 18.0 以降（iPhone）
+- 構成：SwiftUI、SwiftData、Swift 6、Swift Testing
 
 ## セットアップ（Mac）
 
@@ -38,7 +38,7 @@ xcodebuild test -scheme EasyTraining -destination 'platform=iOS Simulator,name=i
 EasyTraining/
   App/          アプリのエントリポイント
   Models/       メニュー（TrainingPlan）とラン記録（RunSession）、テンプレート
-  Storage/      保存（TrainingStore）
+  Storage/      保存（SwiftData のモデル、テンプレートの初期投入）
   Utilities/    表示用の書式
   Views/        画面（ラン、メニュー、履歴）
 EasyTrainingTests/  単体テスト

@@ -1,53 +1,52 @@
+import SwiftData
 import SwiftUI
 
 /// ラン記録の一覧。
 struct HistoryView: View {
-    @EnvironmentObject private var store: TrainingStore
-
-    private static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "ja_JP")
-        formatter.dateFormat = "M月d日(E) H:mm"
-        return formatter
-    }()
+    @Environment(\.modelContext) private var modelContext
+    @Query(sort: \StoredRunSession.startedAt, order: .reverse)
+    private var sessions: [StoredRunSession]
 
     var body: some View {
-        NavigationView {
-            Group {
-                if store.sessions.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "clock")
-                            .font(.system(size: 40))
-                            .foregroundColor(.secondary)
-                        Text("まだ記録がありません")
-                            .foregroundColor(.secondary)
-                    }
-                } else {
-                    List {
-                        ForEach(store.sessions) { session in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(session.planName ?? "フリーラン")
-                                    .font(.headline)
-                                Text(Self.dateFormatter.string(from: session.startedAt))
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                                HStack(spacing: 12) {
-                                    Text(Format.distance(session.totalDistanceMeters))
-                                    Text(Format.clock(session.runTime))
-                                    Text("レスト \(Format.clock(session.restTime))")
-                                        .foregroundColor(.secondary)
-                                }
-                                .font(.subheadline)
-                            }
-                            .padding(.vertical, 4)
+        NavigationStack {
+            List {
+                ForEach(sessions) { session in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(session.planName ?? "フリーラン")
+                            .font(.headline)
+                        Text(session.startedAt.formatted(
+                            .dateTime.month().day().weekday().hour().minute()
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        HStack(spacing: 12) {
+                            Text(Format.distance(session.totalDistanceMeters))
+                            Text(Format.clock(session.runTime))
+                            Text("レスト \(Format.clock(session.restTime))")
+                                .foregroundStyle(.secondary)
                         }
-                        .onDelete(perform: store.deleteSessions)
+                        .font(.subheadline)
+                        .monospacedDigit()
                     }
-                    .listStyle(InsetGroupedListStyle())
+                    .padding(.vertical, 4)
+                }
+                .onDelete { offsets in
+                    for index in offsets {
+                        modelContext.delete(sessions[index])
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .overlay {
+                if sessions.isEmpty {
+                    ContentUnavailableView(
+                        "まだ記録がありません",
+                        systemImage: "clock",
+                        description: Text("ランを終えるとここに記録が並びます")
+                    )
                 }
             }
             .navigationTitle("履歴")
         }
-        .navigationViewStyle(StackNavigationViewStyle())
     }
 }

@@ -8,10 +8,10 @@ struct PlanRow: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(plan.name)
                 .font(.headline)
-                .foregroundColor(.primary)
+                .foregroundStyle(.primary)
             Text(plan.summaryText)
                 .font(.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.secondary)
         }
         .padding(.vertical, 4)
     }
@@ -25,13 +25,13 @@ struct StepRow: View {
         HStack(spacing: 12) {
             Image(systemName: step.kind.symbolName)
                 .frame(width: 24)
-                .foregroundColor(.accentColor)
+                .foregroundStyle(.tint)
             VStack(alignment: .leading, spacing: 2) {
                 Text(step.kind.displayName)
-                    .foregroundColor(.primary)
+                    .foregroundStyle(.primary)
                 Text(step.detailText)
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 2)

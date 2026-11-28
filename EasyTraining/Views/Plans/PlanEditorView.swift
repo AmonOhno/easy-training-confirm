@@ -2,7 +2,7 @@ import SwiftUI
 
 /// メニューの作成・編集画面。編集はコピー（draft）に対して行い、保存時に反映する。
 struct PlanEditorView: View {
-    @Environment(\.presentationMode) private var presentationMode
+    @Environment(\.dismiss) private var dismiss
     @State private var draft: TrainingPlan
     @State private var editingStep: EditingStep?
     private let isNew: Bool
@@ -20,46 +20,46 @@ struct PlanEditorView: View {
     }
 
     var body: some View {
-        NavigationView {
+        NavigationStack {
             List {
-                Section(header: Text("メニュー名")) {
+                Section("メニュー名") {
                     TextField("例：1km×5 インターバル", text: $draft.name)
                 }
 
-                Section(header: Text("ステップ"), footer: Text(draft.summaryText)) {
+                Section {
                     if draft.items.isEmpty {
                         Text("下のボタンからステップを追加してください")
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.secondary)
                     }
                     ForEach(draft.items) { item in
                         itemRow(item)
                     }
                     .onDelete { draft.items.remove(atOffsets: $0) }
                     .onMove { draft.items.move(fromOffsets: $0, toOffset: $1) }
+                } header: {
+                    Text("ステップ")
+                } footer: {
+                    Text(draft.summaryText)
                 }
 
                 Section {
-                    Button(action: addStep) {
-                        Label("ステップを追加", systemImage: "plus.circle")
-                    }
-                    Button(action: addRepeatBlock) {
-                        Label("繰り返しブロックを追加", systemImage: "repeat")
-                    }
+                    Button("ステップを追加", systemImage: "plus.circle", action: addStep)
+                    Button("繰り返しブロックを追加", systemImage: "repeat", action: addRepeatBlock)
                 }
             }
-            .listStyle(InsetGroupedListStyle())
+            .listStyle(.insetGrouped)
             .navigationTitle(isNew ? "新しいメニュー" : "メニューを編集")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("キャンセル", action: close)
+                    Button("キャンセル") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
                         var plan = draft
                         plan.name = plan.name.trimmingCharacters(in: .whitespacesAndNewlines)
                         onSave(plan)
-                        close()
+                        dismiss()
                     }
                     .disabled(!canSave)
                 }
@@ -73,7 +73,6 @@ struct PlanEditorView: View {
                 }
             }
         }
-        .navigationViewStyle(StackNavigationViewStyle())
     }
 
     private var canSave: Bool {
@@ -117,10 +116,6 @@ struct PlanEditorView: View {
             PlanStep(kind: .rest, end: .time(seconds: 90), restStyle: .jog),
         ])))
     }
-
-    private func close() {
-        presentationMode.wrappedValue.dismiss()
-    }
 }
 
 /// 繰り返しブロックの行。回数の変更、中のステップの編集・追加・削除ができる。
@@ -134,8 +129,8 @@ private struct RepeatBlockRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Stepper(
-                value: Binding(get: { block.count }, set: onChangeCount),
-                in: 1...50
+                onIncrement: { onChangeCount(min(block.count + 1, 50)) },
+                onDecrement: { onChangeCount(max(block.count - 1, 1)) }
             ) {
                 Label("繰り返し ×\(block.count)", systemImage: "repeat")
                     .font(.headline)
@@ -148,26 +143,21 @@ private struct RepeatBlockRow: View {
                     } label: {
                         StepRow(step: step)
                     }
-                    .buttonStyle(BorderlessButtonStyle())
+                    .buttonStyle(.borderless)
                     Spacer()
-                    Button {
+                    Button("\(step.kind.displayName)を削除", systemImage: "minus.circle.fill", role: .destructive) {
                         onDeleteStep(step.id)
-                    } label: {
-                        Image(systemName: "minus.circle.fill")
-                            .foregroundColor(.red)
                     }
-                    .buttonStyle(BorderlessButtonStyle())
-                    .accessibility(label: Text("\(step.kind.displayName)を削除"))
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
                 }
                 .padding(.leading, 16)
             }
 
-            Button(action: onAddStep) {
-                Label("ブロックにステップを追加", systemImage: "plus")
-                    .font(.subheadline)
-            }
-            .buttonStyle(BorderlessButtonStyle())
-            .padding(.leading, 16)
+            Button("ブロックにステップを追加", systemImage: "plus", action: onAddStep)
+                .font(.subheadline)
+                .buttonStyle(.borderless)
+                .padding(.leading, 16)
         }
         .padding(.vertical, 4)
     }
