@@ -2,8 +2,8 @@ import AVFoundation
 
 /// 音声案内の読み上げ。
 ///
-/// - イヤホン操作がオフのとき：読み上げ中だけ音楽などの音量を下げ（ダッキング）、終わったら元に戻す
-/// - イヤホン操作がオンのとき：`RemoteCommandController` が用意したオーディオセッションでそのまま話す
+/// - イヤホン操作を使っていないとき（設定がオフ、または音楽の再生中）：読み上げ中だけ音楽などの音量を下げ（ダッキング）、終わったら元に戻す
+/// - イヤホン操作を使っているとき：`RemoteCommandController` が用意したオーディオセッションでそのまま話す
 /// - VoiceOver を使っている場合は、VoiceOver の声と話す速さの設定に合わせる
 @MainActor
 final class VoiceAnnouncer: NSObject, AVSpeechSynthesizerDelegate {

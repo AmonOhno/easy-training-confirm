@@ -140,6 +140,15 @@ struct RunRecorder: Sendable {
         guard isMeasuring,
               sample.horizontalAccuracy >= 0,
               sample.horizontalAccuracy <= Self.maxHorizontalAccuracy else { return [] }
+        // 開始（再開）より前の位置は使わない。
+        // GPS は最初にキャッシュ済みの古い位置を返すことがあり、それを使うと
+        // 「開始前から止まっていた」とみなして開始直後にレストになってしまう
+        if let segmentStart = currentSegment?.startedAt, lastSample == nil, sample.timestamp < segmentStart {
+            return []
+        }
+        if let startedAt, sample.timestamp < startedAt {
+            return []
+        }
 
         var measuredSpeed = max(sample.speed, 0)
         if let last = lastSample {

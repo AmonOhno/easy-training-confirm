@@ -70,8 +70,13 @@ private struct LiveRunView: View {
 
                 controls(for: snapshot.state)
 
-                if tracker.earphoneControlEnabled {
+                if tracker.isEarphoneControlActive {
                     Text("イヤホン：1回押しで一時停止／再開、2回押しで現在の状況、一時停止中に3回押しで終了")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.textSecondary)
+                        .multilineTextAlignment(.center)
+                } else if tracker.earphoneControlEnabled {
+                    Text("音楽の再生中のため、イヤホンのボタンは音楽の操作になります")
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
                         .multilineTextAlignment(.center)

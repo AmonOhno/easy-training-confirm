@@ -33,9 +33,22 @@ struct RestDetectorTests {
         #expect(!detector.isResting)
     }
 
+    @Test("一度走り出すまでは、遅くてもレストにならない")
+    func waitsUntilMoving() {
+        var detector = RestDetector()
+        #expect(detector.update(speed: 0, at: date(0)) == nil)
+        #expect(detector.update(speed: 0, at: date(30)) == nil)
+        #expect(!detector.hasMoved)
+        #expect(detector.update(speed: 3, at: date(31)) == nil)
+        #expect(detector.hasMoved)
+        #expect(detector.update(speed: 0, at: date(32)) == nil)
+        #expect(detector.update(speed: 0, at: date(40)) == .restStarted(at: date(32)))
+    }
+
     @Test("一瞬の減速ではレストにならない")
     func ignoresShortSlowdown() {
         var detector = RestDetector()
+        #expect(detector.update(speed: 3, at: date(-1)) == nil)  // 走り出す
         #expect(detector.update(speed: 0.2, at: date(0)) == nil)
         #expect(detector.update(speed: 0.2, at: date(5)) == nil)
         #expect(detector.update(speed: 3, at: date(6)) == nil)  // ここで候補がリセットされる
@@ -47,6 +60,36 @@ struct RestDetectorTests {
 
 @Suite("ランの記録")
 struct RunRecorderTests {
+    @Test("開始前のキャッシュ済みの位置では、開始直後にレストにならない")
+    func ignoresCachedLocationBeforeStart() {
+        var recorder = RunRecorder()
+        _ = recorder.start(at: date(100))
+        var events: [RunRecorder.Event] = []
+        // 開始の60秒前の古い位置（GPS のキャッシュ）が最初に届く
+        events += recorder.add(sample(at: 40, north: 0, speed: 0))
+        for second in 101...110 {
+            events += recorder.add(sample(at: TimeInterval(second), north: 0, speed: 0))
+            events += recorder.tick(at: date(TimeInterval(second)))
+        }
+        #expect(!events.contains(.restStarted))
+        #expect(recorder.state == .running)
+        #expect(recorder.route.allSatisfy { $0.timestamp >= date(100) })
+    }
+
+    @Test("走り出す前に立っているだけではレストにならない")
+    func standingBeforeMovingIsNotRest() {
+        var recorder = RunRecorder()
+        _ = recorder.start(at: date(0))
+        var events: [RunRecorder.Event] = []
+        for second in 0...60 {
+            events += recorder.add(sample(at: TimeInterval(second), north: 0, speed: 0))
+            events += recorder.tick(at: date(TimeInterval(second)))
+        }
+        #expect(!events.contains(.restStarted))
+        #expect(recorder.state == .running)
+        #expect(recorder.snapshot(at: date(60)).runTime == 60)
+    }
+
     @Test("距離と時間を記録し、1kmごとにイベントを出す")
     func recordsDistanceAndMilestones() {
         var recorder = RunRecorder(settings: .init(distanceAnnouncementMeters: 1000, timeAnnouncementSeconds: 300))
