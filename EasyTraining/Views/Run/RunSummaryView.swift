@@ -17,6 +17,11 @@ struct RunSummaryView: View {
                     Text("お疲れさまでした")
                         .font(.largeTitle.weight(.light))
                         .foregroundStyle(Theme.textPrimary)
+                    if let planName = session.planName {
+                        Text(planName)
+                            .font(.headline)
+                            .foregroundStyle(Theme.accent)
+                    }
                     Text(session.startedAt.formatted(.dateTime.month().day().weekday().hour().minute()))
                         .font(.subheadline)
                         .foregroundStyle(Theme.textSecondary)
@@ -59,6 +64,10 @@ struct RunSummaryView: View {
                 .padding(24)
                 .background(Theme.surface, in: .rect(cornerRadius: 24))
 
+                if !session.stepResults.isEmpty {
+                    StepResultsView(results: session.stepResults)
+                }
+
                 VStack(spacing: 16) {
                     Button("記録を保存", systemImage: "square.and.arrow.down", action: onSave)
                         .buttonStyle(PrimaryButtonStyle())
@@ -76,5 +85,70 @@ struct RunSummaryView: View {
 
     private var restCount: Int {
         session.segments.filter { $0.type == .rest }.count
+    }
+}
+
+/// メニューランのステップごとの予定と実績。
+struct StepResultsView: View {
+    let results: [StepResult]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("ステップごとの記録")
+                .font(.headline)
+                .foregroundStyle(Theme.textPrimary)
+            ForEach(results) { result in
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(result.title)
+                            .foregroundStyle(Theme.textPrimary)
+                        Text("予定 \(planned(result))")
+                            .font(.caption)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(actual(result))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.textPrimary)
+                        if let pace = result.pace {
+                            Text("\(Format.pace(pace))/km")
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.textSecondary)
+                        }
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityText(result))
+                if result.id != results.last?.id {
+                    Divider()
+                }
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface, in: .rect(cornerRadius: 24))
+    }
+
+    private func planned(_ result: StepResult) -> String {
+        switch result.plannedEnd {
+        case .distance(let meters): return Format.compactDistance(meters)
+        case .time(let seconds): return Format.compactDuration(seconds)
+        case .manual, nil: return "手動"
+        }
+    }
+
+    private func actual(_ result: StepResult) -> String {
+        result.distanceMeters >= 10
+            ? "\(Format.distance(result.distanceMeters))  \(Format.clock(result.duration))"
+            : Format.clock(result.duration)
+    }
+
+    private func accessibilityText(_ result: StepResult) -> String {
+        var text = "\(result.title)、予定 \(planned(result))、実績 \(SpeechText.duration(result.duration))"
+        if result.distanceMeters >= 10 { text += "、\(SpeechText.distance(result.distanceMeters))" }
+        if let pace = result.pace { text += "、\(SpeechText.pace(pace))" }
+        return text
     }
 }

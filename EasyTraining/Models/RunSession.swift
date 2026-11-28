@@ -30,6 +30,10 @@ struct RunSegment: Identifiable, Codable, Equatable {
     var planStepID: UUID?
     /// メニューランのとき、予定されていた終了条件（予実比較用）
     var plannedEnd: StepEnd?
+    /// メニューランのとき、繰り返しを展開した通し番号（同じステップの2本目・3本目を区別する）
+    var stepIndex: Int?
+    /// メニューランのとき、ステップの表示名（例：「2本目 走る」）
+    var stepTitle: String?
 
     init(
         id: UUID = UUID(),
@@ -39,7 +43,9 @@ struct RunSegment: Identifiable, Codable, Equatable {
         endedAt: Date,
         distanceMeters: Double,
         planStepID: UUID? = nil,
-        plannedEnd: StepEnd? = nil
+        plannedEnd: StepEnd? = nil,
+        stepIndex: Int? = nil,
+        stepTitle: String? = nil
     ) {
         self.id = id
         self.type = type
@@ -49,6 +55,8 @@ struct RunSegment: Identifiable, Codable, Equatable {
         self.distanceMeters = distanceMeters
         self.planStepID = planStepID
         self.plannedEnd = plannedEnd
+        self.stepIndex = stepIndex
+        self.stepTitle = stepTitle
     }
 
     var duration: TimeInterval { endedAt.timeIntervalSince(startedAt) }
@@ -115,5 +123,48 @@ struct RunSession: Identifiable, Codable, Equatable {
 
     private func total(of type: SegmentType, _ value: KeyPath<RunSegment, Double>) -> Double {
         segments.filter { $0.type == type }.reduce(0) { $0 + $1[keyPath: value] }
+    }
+}
+
+/// メニューランの1ステップ分の実績（予定との比較用）。
+struct StepResult: Identifiable, Equatable, Sendable {
+    var stepIndex: Int
+    var title: String
+    var type: SegmentType
+    var plannedEnd: StepEnd?
+    var duration: TimeInterval
+    var distanceMeters: Double
+
+    var id: Int { stepIndex }
+
+    /// 平均ペース（秒/km）。走るステップで距離があるときだけ
+    var pace: Double? {
+        guard type == .run, distanceMeters >= 10 else { return nil }
+        return duration / (distanceMeters / 1000)
+    }
+}
+
+extension RunSession {
+    /// メニューランのステップごとの実績。止まっていた時間（自動・手動の一時停止）は含めない。
+    var stepResults: [StepResult] {
+        var results: [Int: StepResult] = [:]
+        for segment in segments where segment.origin == .planned {
+            guard let index = segment.stepIndex else { continue }
+            if var result = results[index] {
+                result.duration += segment.duration
+                result.distanceMeters += segment.distanceMeters
+                results[index] = result
+            } else {
+                results[index] = StepResult(
+                    stepIndex: index,
+                    title: segment.stepTitle ?? "ステップ\(index + 1)",
+                    type: segment.type,
+                    plannedEnd: segment.plannedEnd,
+                    duration: segment.duration,
+                    distanceMeters: segment.distanceMeters
+                )
+            }
+        }
+        return results.values.sorted { $0.stepIndex < $1.stepIndex }
     }
 }

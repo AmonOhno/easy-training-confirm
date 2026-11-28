@@ -5,7 +5,6 @@ import SwiftUI
 struct RunHomeView: View {
     @Environment(RunTracker.self) private var tracker
     @Query(sort: \StoredPlan.sortOrder) private var plans: [StoredPlan]
-    @State private var showsMenuRunNotReady = false
 
     private var startFooter: String {
         if tracker.isEarphoneControlActive {
@@ -35,6 +34,31 @@ struct RunHomeView: View {
                         .foregroundStyle(Theme.textSecondary)
                 }
 
+                Section {
+                    if plans.isEmpty {
+                        Text("メニュータブでメニューを作成してください")
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    ForEach(plans) { stored in
+                        Button {
+                            tracker.start(plan: stored.plan)
+                        } label: {
+                            HStack {
+                                PlanRow(plan: stored.plan)
+                                Spacer()
+                                Image(systemName: "play.fill")
+                                    .foregroundStyle(Theme.accent)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .accessibilityHint("このメニューでランを始めます")
+                    }
+                } header: {
+                    Text("メニューラン")
+                } footer: {
+                    Text("選んだメニューを、音声案内に従って進めます。距離・時間のステップは自動で次へ進みます。イヤホンの2回押しか画面の「次へ」で、次のステップへ進めます。")
+                        .foregroundStyle(Theme.textSecondary)
+                }
                 Section {
                     Toggle("イヤホンのボタンで操作", isOn: $tracker.earphoneControlEnabled)
                     if tracker.earphoneControlEnabled {
@@ -73,40 +97,11 @@ struct RunHomeView: View {
                         .foregroundStyle(Theme.textSecondary)
                 }
 
-                Section {
-                    if plans.isEmpty {
-                        Text("メニュータブでメニューを作成してください")
-                            .foregroundStyle(Theme.textSecondary)
-                    }
-                    ForEach(plans) { stored in
-                        Button {
-                            showsMenuRunNotReady = true
-                        } label: {
-                            HStack {
-                                PlanRow(plan: stored.plan)
-                                Spacer()
-                                Image(systemName: "play.fill")
-                                    .foregroundStyle(Theme.accent)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                    }
-                } header: {
-                    Text("メニューラン")
-                } footer: {
-                    Text("選んだメニューを音声案内に従って進めます（Step 4 で対応予定）。")
-                        .foregroundStyle(Theme.textSecondary)
-                }
             }
             .listStyle(.insetGrouped)
             .themedList()
             .navigationTitle("ラン")
             .onAppear { tracker.prepareLocation() }
-            .alert("準備中", isPresented: $showsMenuRunNotReady) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text("メニューランは Step 4 で実装します。")
-            }
         }
     }
 }
