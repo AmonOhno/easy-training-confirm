@@ -7,6 +7,16 @@ struct RunHomeView: View {
     @Query(sort: \StoredPlan.sortOrder) private var plans: [StoredPlan]
     @State private var showsMenuRunNotReady = false
 
+    private var startFooter: String {
+        if tracker.isEarphoneControlActive {
+            return "イヤホンのボタンを1回押しても開始できます。走行とレストは自動で分けて記録します。"
+        }
+        if tracker.earphoneControlEnabled {
+            return "音楽の再生中は音楽を優先するため、イヤホンのボタンは音楽の操作になります。走行とレストは自動で分けて記録します。"
+        }
+        return "走行とレストは自動で分けて記録します。"
+    }
+
     var body: some View {
         @Bindable var tracker = tracker
 
@@ -21,9 +31,7 @@ struct RunHomeView: View {
                     .listRowBackground(Color.clear)
                     .accessibilityHint("時間・距離・ペースの計測を始めます")
                 } footer: {
-                    Text(tracker.earphoneControlEnabled
-                         ? "イヤホンのボタンを1回押しても開始できます。走行とレストは自動で分けて記録します。"
-                         : "走行とレストは自動で分けて記録します。")
+                    Text(startFooter)
                         .foregroundStyle(Theme.textSecondary)
                 }
 
@@ -37,7 +45,7 @@ struct RunHomeView: View {
                 } header: {
                     Text("イヤホン操作")
                 } footer: {
-                    Text("オンにすると、アプリを開いている間とラン中は、イヤホンのボタンでこのアプリを操作できます。そのかわり、ほかのアプリで再生中の音楽は止まります（iOS の仕様）。音楽を聴きながら走るときはオフにしてください。音声案内は音楽の音量を一時的に下げて流れます。")
+                    Text("音楽を再生していないときは、アプリを開いている間とラン中に、イヤホンのボタンでこのアプリを操作できます。\n音楽を再生中は音楽を優先するため、イヤホンのボタンは音楽の操作になります（iOS の仕様で、どちらか一方しか受け取れません）。そのときは画面のボタンで操作してください。音声案内は、音楽の音量を一時的に下げて流れます。")
                         .foregroundStyle(Theme.textSecondary)
                 }
 

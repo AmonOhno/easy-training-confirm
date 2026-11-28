@@ -2,8 +2,10 @@ import Foundation
 
 /// 速度から「レスト（停止）」と「走行再開」を判定する。
 ///
-/// 信号待ちのような一瞬の減速で誤判定しないよう、しきい値を下回った（上回った）状態が
-/// 一定時間続いたときだけ切り替える。切り替え時刻は「続き始めた時刻」にさかのぼる。
+/// - 信号待ちのような一瞬の減速で誤判定しないよう、しきい値を下回った（上回った）状態が
+///   一定時間続いたときだけ切り替える。切り替え時刻は「続き始めた時刻」にさかのぼる。
+/// - 開始（再開）直後にスタート地点で立っている間をレストにしないよう、
+///   一度走り出す（再開のしきい値を超える）までは判定しない。
 struct RestDetector: Equatable, Sendable {
     enum Transition: Equatable, Sendable {
         case restStarted(at: Date)
@@ -20,10 +22,17 @@ struct RestDetector: Equatable, Sendable {
     var resumeDelay: TimeInterval = 3
 
     private(set) var isResting = false
+    /// 開始（再開）後に一度でも走り出したか
+    private(set) var hasMoved = false
     private var candidateSince: Date?
 
     /// 速度を1つ与えて、状態が切り替わったらその内容を返す。
     mutating func update(speed: Double, at time: Date) -> Transition? {
+        guard hasMoved else {
+            if speed >= resumeSpeed { hasMoved = true }
+            return nil
+        }
+
         let crossing = isResting ? speed >= resumeSpeed : speed < restSpeed
         guard crossing else {
             candidateSince = nil
@@ -42,6 +51,7 @@ struct RestDetector: Equatable, Sendable {
     /// 一時停止などで判定をやり直すときに呼ぶ。
     mutating func reset() {
         isResting = false
+        hasMoved = false
         candidateSince = nil
     }
 }

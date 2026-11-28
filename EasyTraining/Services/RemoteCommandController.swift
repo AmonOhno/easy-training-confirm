@@ -42,13 +42,23 @@ struct RemoteCommandDebouncer: Sendable {
 /// iOS では、イヤホンのボタン操作は「いま再生中（Now Playing）のアプリ」にだけ届く。
 /// そのため、このアプリを Now Playing のアプリにする必要があり、次のことを行う。
 /// 1. 他のアプリと混ぜない（non-mixable）オーディオセッションを開始する
-///    → 音楽アプリなどの再生は止まる（iOS の仕様）
 /// 2. 無音のオーディオを流し続け、Now Playing のアプリであり続ける
 /// 3. MPRemoteCommandCenter で再生・一時停止・次へ・前へのボタン操作を受け取る
+///
+/// 1 によってほかのアプリの音楽は止まるため、音楽を再生中のときは `activate()` を呼ばない
+/// （呼ぶかどうかは RunTracker が決める）。また、使っている途中にほかのアプリが
+/// 再生を始めた（割り込まれた）ときは、すぐに操作を手放して音楽に譲る。
 @MainActor
 final class RemoteCommandController {
     var onCommand: ((RemoteCommand) -> Void)?
+    /// 割り込みなどで、有効・無効が外から切り替わったときに呼ばれる
+    var onActiveChanged: ((Bool) -> Void)?
     private(set) var isActive = false
+
+    /// ほかのアプリ（音楽など）が再生中か
+    static var isOtherAudioPlaying: Bool {
+        AVAudioSession.sharedInstance().isOtherAudioPlaying
+    }
 
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
@@ -66,26 +76,20 @@ final class RemoteCommandController {
             try session.setActive(true)
             try startSilentAudio()
         } catch {
-            print("RemoteCommandController: 開始できませんでした: \(error)")
+            logger.error("イヤホン操作を開始できませんでした: \(error.localizedDescription, privacy: .public)")
             return
         }
         registerCommands()
         observeInterruptions()
         isActive = true
+        logger.debug("イヤホン操作を開始")
     }
 
     func deactivate() {
         guard isActive else { return }
-        isActive = false
-        player.stop()
-        engine.stop()
-        unregisterCommands()
-        if let interruptionObserver {
-            NotificationCenter.default.removeObserver(interruptionObserver)
-            self.interruptionObserver = nil
-        }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        stopControlling()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        logger.debug("イヤホン操作を終了")
     }
 
     /// ロック画面やコントロールセンターに表示する内容を更新する。
@@ -98,6 +102,18 @@ final class RemoteCommandController {
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
         ]
+    }
+
+    private func stopControlling() {
+        isActive = false
+        player.stop()
+        engine.stop()
+        unregisterCommands()
+        if let interruptionObserver {
+            NotificationCenter.default.removeObserver(interruptionObserver)
+            self.interruptionObserver = nil
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
     // MARK: 無音オーディオ
@@ -126,15 +142,13 @@ final class RemoteCommandController {
         player.play()
     }
 
-    private func restartAfterInterruption() {
+    /// ほかのアプリ（音楽・電話など）に割り込まれたら、イヤホン操作を手放してそちらに譲る。
+    /// 再び取り戻すのは、アプリを開き直したときやランの開始・終了時（RunTracker が判断する）。
+    private func yieldToInterruption() {
         guard isActive else { return }
-        do {
-            try AVAudioSession.sharedInstance().setActive(true)
-            player.stop()
-            try startSilentAudio()
-        } catch {
-            print("RemoteCommandController: 割り込みのあとに再開できませんでした: \(error)")
-        }
+        logger.debug("ほかのアプリの再生に割り込まれたため、イヤホン操作を手放す")
+        stopControlling()
+        onActiveChanged?(false)
     }
 
     private func observeInterruptions() {
@@ -144,8 +158,8 @@ final class RemoteCommandController {
             queue: .main
         ) { [weak self] notification in
             let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-            guard rawType == AVAudioSession.InterruptionType.ended.rawValue else { return }
-            Task { @MainActor in self?.restartAfterInterruption() }
+            guard rawType == AVAudioSession.InterruptionType.began.rawValue else { return }
+            Task { @MainActor in self?.yieldToInterruption() }
         }
     }
 

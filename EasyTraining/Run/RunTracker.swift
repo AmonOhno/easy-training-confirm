@@ -19,6 +19,9 @@ final class RunTracker {
     private(set) var locationStatus: LocationStatus = .unknown
     /// 終了したランの記録（保存するか破棄するまで保持）
     private(set) var finishedSession: RunSession?
+    /// いまイヤホンのボタンでこのアプリを操作できるか
+    /// （設定がオンでも、音楽の再生中は音楽を優先するため false になる）
+    private(set) var isEarphoneControlActive = false
     /// 計測画面を表示するか
     var isSessionPresented = false
 
@@ -77,6 +80,8 @@ final class RunTracker {
         timeAnnouncementSeconds = defaults.double(forKey: Keys.timeAnnouncement)
         recorder = RunRecorder()
         remote.onCommand = { [weak self] command in self?.handle(command) }
+        // 使っている途中で音楽などに割り込まれたら、音楽に譲る（読み上げは音量を下げる方式に戻す）
+        remote.onActiveChanged = { [weak self] _ in self?.syncAudioState() }
     }
 
     // MARK: 操作
@@ -163,14 +168,22 @@ final class RunTracker {
 
     /// イヤホン操作を有効にするかどうかを決め、オーディオの扱いを切り替える。
     /// - アプリが前面にある間、またはラン中だけ有効にする（待機中に背面で無音を流し続けないため）
+    /// - ほかのアプリで音楽を再生中なら、音楽を優先してイヤホン操作は取らない
+    ///   （このアプリが取ると音楽が止まってしまうため）
     private func updateAudioRouting() {
         let isMeasuring = recorder.state == .running || recorder.state == .autoResting || recorder.state == .paused
-        let shouldControl = earphoneControlEnabled && (isInForeground || isMeasuring)
-        if shouldControl {
-            remote.activate()
-        } else {
+        let wantsControl = earphoneControlEnabled && (isInForeground || isMeasuring)
+        if !wantsControl {
             remote.deactivate()
+        } else if !remote.isActive && !RemoteCommandController.isOtherAudioPlaying {
+            remote.activate()
         }
+        syncAudioState()
+    }
+
+    /// イヤホン操作の有効・無効に合わせて、読み上げ方と表示をそろえる。
+    private func syncAudioState() {
+        isEarphoneControlActive = remote.isActive
         announcer.usesExclusiveSession = remote.isActive
         updateNowPlaying()
     }
