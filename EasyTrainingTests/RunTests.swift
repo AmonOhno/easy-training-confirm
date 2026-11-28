@@ -245,6 +245,10 @@ struct SpeechTextTests {
         #expect(SpeechText.pace(.nan) == "不明")
     }
 
+    @Test func sample() {
+        #expect(SpeechText.sample == "音声案内のテストです。1キロ。走行時間 5分30秒。平均ペース キロ5分30秒。")
+    }
+
     @Test func events() {
         #expect(SpeechText.text(for: .restEnded(restDuration: 80)) == "走行を再開します。レスト1分20秒。")
         #expect(SpeechText.text(for: .distanceMilestone(distanceMeters: 3000, runTime: 930, averagePace: 310))

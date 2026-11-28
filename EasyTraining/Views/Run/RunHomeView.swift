@@ -62,10 +62,14 @@ struct RunHomeView: View {
                         Text("10分ごと").tag(600.0)
                         Text("15分ごと").tag(900.0)
                     }
+                    Button("音声案内をテスト", systemImage: "speaker.wave.2") {
+                        tracker.testAnnouncement()
+                    }
+                    .accessibilityHint("距離と時間の読み上げの例を再生します")
                 } header: {
                     Text("音声案内")
                 } footer: {
-                    Text("開始・一時停止・再開・レスト・終了の合図は、常に読み上げます。VoiceOver を使っている場合は、VoiceOver の声と速さで読み上げます。")
+                    Text("開始・一時停止・再開・レスト・終了の合図は、常に読み上げます。音楽の再生中は、読み上げのときだけ音楽の音量を下げます。VoiceOver を使っている場合は、VoiceOver の声と速さで読み上げます。")
                         .foregroundStyle(Theme.textSecondary)
                 }
 
