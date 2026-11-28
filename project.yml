@@ -1,0 +1,56 @@
+# XcodeGen の設定ファイル。Mac で `xcodegen generate` を実行すると
+# EasyTraining.xcodeproj が生成されます（.xcodeproj はリポジトリに含めません）。
+name: EasyTraining
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "14.0"
+  developmentLanguage: ja
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    # 実機で動かすときは Xcode の Signing & Capabilities で自分の Team を選んでください
+    DEVELOPMENT_TEAM: ""
+targets:
+  EasyTraining:
+    type: application
+    platform: iOS
+    sources:
+      - path: EasyTraining
+    info:
+      path: EasyTraining/Info.plist
+      properties:
+        CFBundleDisplayName: かんたんトレーニング
+        CFBundleDevelopmentRegion: ja
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSLocationWhenInUseUsageDescription: ランニング中の距離・ペース・ルートを計測するために位置情報を使用します。
+        NSLocationAlwaysAndWhenInUseUsageDescription: 画面をロックしている間もランニングを計測し続けるために位置情報を使用します。
+        NSMotionUsageDescription: ランニング中の停止（レスト）を自動で検知するためにモーションデータを使用します。
+        UIBackgroundModes:
+          - location
+          - audio
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.easytraining
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+  EasyTrainingTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: EasyTrainingTests
+    dependencies:
+      - target: EasyTraining
+schemes:
+  EasyTraining:
+    build:
+      targets:
+        EasyTraining: all
+        EasyTrainingTests: [test]
+    test:
+      targets:
+        - EasyTrainingTests
