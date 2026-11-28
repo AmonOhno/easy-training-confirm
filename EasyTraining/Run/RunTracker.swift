@@ -132,6 +132,11 @@ final class RunTracker {
         updateAudioRouting()
     }
 
+    /// 設定画面の「音声案内をテスト」。距離と時間の読み上げの例を流す。
+    func testAnnouncement() {
+        announcer.speak(SpeechText.sample)
+    }
+
     func announceStatus() {
         announcer.speak(SpeechText.status(recorder.snapshot(at: .now)))
     }

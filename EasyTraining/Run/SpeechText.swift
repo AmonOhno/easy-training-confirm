@@ -47,6 +47,9 @@ enum SpeechText {
         return text
     }
 
+    /// 「音声案内をテスト」で流す例文。
+    static let sample = "音声案内のテストです。" + text(for: .distanceMilestone(distanceMeters: 1000, runTime: 330, averagePace: 330))
+
     static let startHint = "ボタンを1回押すと、ランを開始します。"
     static let finishHint = "終了するには、一時停止してからボタンを3回押してください。"
 
