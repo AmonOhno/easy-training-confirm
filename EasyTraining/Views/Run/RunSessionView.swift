@@ -36,8 +36,9 @@ private struct LiveRunView: View {
         // 1秒ごとに表示を更新する（一時停止中のレスト時間も進める）
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let snapshot = tracker.snapshot(at: context.date)
+            let guided = tracker.guidedStatus(at: context.date)
             VStack(spacing: 24) {
-                StatusBadge(snapshot: snapshot)
+                StatusBadge(snapshot: snapshot, isMenuRun: tracker.isMenuRun, stepKind: guided?.step.step.kind)
 
                 if tracker.locationStatus == .denied {
                     locationDeniedBanner
@@ -45,19 +46,23 @@ private struct LiveRunView: View {
 
                 Spacer(minLength: 0)
 
-                VStack(spacing: 4) {
-                    Text(Format.clock(snapshot.runTime))
-                        .font(.system(size: heroFontSize, weight: .thin))
-                        .monospacedDigit()
-                        .minimumScaleFactor(0.5)
-                        .lineLimit(1)
-                        .foregroundStyle(Theme.textPrimary)
-                    Text("走行時間")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.textSecondary)
+                if let guided {
+                    GuidedStepCard(status: guided, currentPace: snapshot.currentPace)
+                } else {
+                    VStack(spacing: 4) {
+                        Text(Format.clock(snapshot.runTime))
+                            .font(.system(size: heroFontSize, weight: .thin))
+                            .monospacedDigit()
+                            .minimumScaleFactor(0.5)
+                            .lineLimit(1)
+                            .foregroundStyle(Theme.textPrimary)
+                        Text("走行時間")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("走行時間 \(SpeechText.duration(snapshot.runTime))")
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("走行時間 \(SpeechText.duration(snapshot.runTime))")
 
                 Divider().overlay(Theme.accent.opacity(0.4))
 
@@ -71,7 +76,9 @@ private struct LiveRunView: View {
                 controls(for: snapshot.state)
 
                 if tracker.isEarphoneControlActive {
-                    Text("イヤホン：1回押しで一時停止／再開、2回押しで現在の状況、一時停止中に3回押しで終了")
+                    Text(tracker.isMenuRun
+                         ? "イヤホン：1回押しで一時停止／再開、2回押しで次のステップへ、一時停止中に3回押しで終了"
+                         : "イヤホン：1回押しで一時停止／再開、2回押しで現在の状況、一時停止中に3回押しで終了")
                         .font(.footnote)
                         .foregroundStyle(Theme.textSecondary)
                         .multilineTextAlignment(.center)
@@ -92,6 +99,13 @@ private struct LiveRunView: View {
 
     @ViewBuilder
     private func metrics(_ snapshot: RunRecorder.Snapshot) -> some View {
+        if tracker.isMenuRun {
+            MetricView(
+                title: "走行時間",
+                value: Format.clock(snapshot.runTime),
+                spokenValue: SpeechText.duration(snapshot.runTime)
+            )
+        }
         MetricView(
             title: "距離",
             value: Format.distance(snapshot.distanceMeters),
@@ -121,8 +135,18 @@ private struct LiveRunView: View {
     private func controls(for state: RunRecorder.State) -> some View {
         switch state {
         case .running, .autoResting:
-            Button("一時停止", systemImage: "pause.fill") { tracker.pause() }
-                .buttonStyle(PrimaryButtonStyle())
+            if tracker.isMenuRun {
+                HStack(spacing: 16) {
+                    Button("一時停止", systemImage: "pause.fill") { tracker.pause() }
+                        .buttonStyle(PrimaryButtonStyle())
+                    Button("次へ", systemImage: "forward.end.fill") { tracker.skipStep() }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .accessibilityHint("今のステップを終えて、次のステップに進みます")
+                }
+            } else {
+                Button("一時停止", systemImage: "pause.fill") { tracker.pause() }
+                    .buttonStyle(PrimaryButtonStyle())
+            }
         case .paused:
             HStack(spacing: 16) {
                 Button("再開", systemImage: "play.fill") { tracker.resume() }
@@ -157,6 +181,9 @@ private struct LiveRunView: View {
 /// 状態の表示（走行中・レスト中・一時停止中）。
 private struct StatusBadge: View {
     let snapshot: RunRecorder.Snapshot
+    var isMenuRun = false
+    /// メニューランの今のステップの種類
+    var stepKind: StepKind?
 
     var body: some View {
         Label(title, systemImage: symbol)
@@ -170,7 +197,9 @@ private struct StatusBadge: View {
 
     private var title: String {
         switch snapshot.state {
+        case .running where stepKind == .rest: return "レスト"
         case .running: return "走行中"
+        case .autoResting where isMenuRun: return "一時停止中（停止を検知）"
         case .autoResting: return "レスト中（自動検知）"
         case .paused: return "一時停止中"
         case .idle: return "待機中"
@@ -180,6 +209,7 @@ private struct StatusBadge: View {
 
     private var symbol: String {
         switch snapshot.state {
+        case .running where stepKind == .rest: return "pause.circle"
         case .running: return "figure.run"
         case .autoResting: return "figure.stand"
         case .paused: return "pause.fill"

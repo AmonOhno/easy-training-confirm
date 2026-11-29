@@ -32,6 +32,59 @@ enum SpeechText {
         }
     }
 
+    // MARK: メニューラン
+
+    /// メニューランを始めるときの案内。
+    static func planStarted(_ planName: String, totalSteps: Int) -> String {
+        "メニュー、\(planName)を開始します。全部で\(totalSteps)ステップです。"
+    }
+
+    static func text(for event: GuidedSessionEngine.Event) -> String? {
+        switch event {
+        case .stepStarted(let scheduled, let previousKind):
+            var text = previousKind == .rest && scheduled.step.kind != .rest ? "スタート。" : ""
+            text += stepAnnouncement(scheduled)
+            return text
+        case .distanceRemaining(let meters):
+            return "残り\(distance(meters))。"
+        case .timeRemaining(let seconds):
+            return "残り\(duration(TimeInterval(seconds)))。"
+        case .countdown(let count):
+            return "\(count)"
+        case .pace(let feedback, let currentPace):
+            let label = feedback == .tooFast ? "ペースが速いです" : "ペースが遅いです"
+            return "\(label)。現在 \(pace(currentPace))。"
+        case .stepCompleted:
+            return nil
+        case .planCompleted:
+            return "メニュー完了です。"
+        }
+    }
+
+    /// ステップ開始の案内（例：「2本目、1キロ。目標ペース キロ4分20秒から4分40秒。」）
+    static func stepAnnouncement(_ scheduled: ScheduledStep) -> String {
+        let step = scheduled.step
+        var text = scheduled.step.kind == .run && scheduled.repetition != nil
+            ? "\(scheduled.title)、"
+            : "\(step.kind.displayName)、"
+        switch step.end {
+        case .distance(let meters): text += "\(distance(meters))。"
+        case .time(let seconds): text += "\(duration(seconds))。"
+        case .manual: text += "終わったら、次へ進んでください。"
+        }
+        if let target = step.paceTarget {
+            text += "目標ペース \(pace(target.fastestSecondsPerKm))から\(pace(target.slowestSecondsPerKm).replacingOccurrences(of: "キロ", with: ""))。"
+        }
+        if step.kind == .rest, step.restStyle == .jog {
+            text += "ジョグでつなぎましょう。"
+        }
+        return text
+    }
+
+    /// メニューラン中に止まったことを検知したとき（ステップの時間は止める）。
+    static let guidedAutoPaused = "止まっているため、一時停止します。"
+    static let guidedAutoResumed = "再開します。"
+
     /// イヤホンのボタン2回押しで読み上げる現在の状況。
     static func status(_ snapshot: RunRecorder.Snapshot) -> String {
         var parts = ["距離 \(distance(snapshot.distanceMeters))", "走行時間 \(duration(snapshot.runTime))"]

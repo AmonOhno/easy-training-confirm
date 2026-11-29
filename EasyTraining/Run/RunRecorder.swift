@@ -33,6 +33,18 @@ struct RunRecorder: Sendable {
         case finished(RunSession)
     }
 
+    /// これから作る区間の種類（フリーランの走行、メニューのステップなど）。
+    struct SegmentContext: Equatable, Sendable {
+        var type: SegmentType = .run
+        var origin: SegmentOrigin = .free
+        var planStepID: UUID?
+        var stepIndex: Int?
+        var stepTitle: String?
+        var plannedEnd: StepEnd?
+
+        static let freeRun = SegmentContext()
+    }
+
     /// 画面表示用の、ある時点の集計値。
     struct Snapshot: Equatable, Sendable {
         var state: State
@@ -56,7 +68,11 @@ struct RunRecorder: Sendable {
     static let currentPaceWindow: TimeInterval = 30
 
     var settings: Settings
+    /// 止まったことを自動で検知するか（メニューのレストステップ中は止める）
+    var restDetectionEnabled = true
     private(set) var state: State = .idle
+    /// 走行中・再開時に作る区間の種類
+    private(set) var context: SegmentContext = .freeRun
     private(set) var startedAt: Date?
     private(set) var closedSegments: [RunSegment] = []
     private(set) var currentSegment: RunSegment?
@@ -81,11 +97,12 @@ struct RunRecorder: Sendable {
 
     // MARK: 操作
 
-    mutating func start(at time: Date) -> [Event] {
+    mutating func start(at time: Date, context: SegmentContext = .freeRun) -> [Event] {
         guard state == .idle else { return [] }
         state = .running
         startedAt = time
-        currentSegment = RunSegment(type: .run, origin: .free, startedAt: time, endedAt: time, distanceMeters: 0)
+        self.context = context
+        currentSegment = makeSegment(context, at: time)
         nextDistanceMilestone = settings.distanceAnnouncementMeters
         nextTimeMilestone = settings.timeAnnouncementSeconds
         return [.started]
@@ -93,7 +110,7 @@ struct RunRecorder: Sendable {
 
     mutating func pause(at time: Date) -> [Event] {
         guard isMeasuring else { return [] }
-        openSegment(type: .rest, origin: .manual, at: time)
+        openSegment(.init(type: .rest, origin: .manual), at: time)
         state = .paused
         resetMotionTracking()
         return [.paused]
@@ -101,9 +118,35 @@ struct RunRecorder: Sendable {
 
     mutating func resume(at time: Date) -> [Event] {
         guard state == .paused else { return [] }
-        openSegment(type: .run, origin: .free, at: time)
+        openSegment(context, at: time)
         state = .running
         return [.resumed]
+    }
+
+    /// メニューの次のステップに切り替える。区間を区切り、以後はそのステップの区間として記録する。
+    /// 一時停止中なら、再開したときにそのステップの区間を始める。
+    mutating func switchStep(to context: SegmentContext, at time: Date) {
+        guard state != .idle, state != .finished else { return }
+        self.context = context
+        detector.reset()
+        switch state {
+        case .running, .autoResting:
+            openSegment(context, at: time)
+            state = .running
+        default:
+            break
+        }
+    }
+
+    /// メニューのステップの進み具合。止まっていた時間（自動・手動の一時停止）は含めない。
+    func progress(ofStep stepIndex: Int, at now: Date) -> (seconds: TimeInterval, meters: Double) {
+        var seconds: TimeInterval = 0
+        var meters: Double = 0
+        for segment in segments(upTo: now) where segment.stepIndex == stepIndex && segment.origin == .planned {
+            seconds += segment.duration
+            meters += segment.distanceMeters
+        }
+        return (seconds, meters)
     }
 
     mutating func finish(at time: Date) -> [Event] {
@@ -112,8 +155,8 @@ struct RunRecorder: Sendable {
         var segments = closedSegments
         var endedAt = time
         if var current = currentSegment {
-            if current.type == .rest {
-                // 最後のレスト（終了前の一時停止など）は記録に含めない
+            if current.type == .rest && current.origin != .planned {
+                // 最後の一時停止・自動検知のレストは記録に含めない（メニューの予定のレストは含める）
                 endedAt = current.startedAt
             } else {
                 current.endedAt = max(current.endedAt, time)
@@ -233,14 +276,28 @@ struct RunRecorder: Sendable {
 
     // MARK: 内部処理
 
-    private mutating func openSegment(type: SegmentType, origin: SegmentOrigin, at time: Date) {
+    private func makeSegment(_ context: SegmentContext, at time: Date) -> RunSegment {
+        RunSegment(
+            type: context.type,
+            origin: context.origin,
+            startedAt: time,
+            endedAt: time,
+            distanceMeters: 0,
+            planStepID: context.planStepID,
+            plannedEnd: context.plannedEnd,
+            stepIndex: context.stepIndex,
+            stepTitle: context.stepTitle
+        )
+    }
+
+    private mutating func openSegment(_ context: SegmentContext, at time: Date) {
         if var current = currentSegment {
             current.endedAt = max(current.startedAt, time)
             if current.duration > 0 || current.distanceMeters > 0 {
                 closedSegments.append(current)
             }
         }
-        currentSegment = RunSegment(type: type, origin: origin, startedAt: time, endedAt: time, distanceMeters: 0)
+        currentSegment = makeSegment(context, at: time)
     }
 
     private mutating func extendCurrentSegment(to time: Date) {
@@ -260,18 +317,19 @@ struct RunRecorder: Sendable {
     }
 
     private mutating func detectRest(speed: Double, at time: Date) -> [Event] {
-        guard let transition = detector.update(speed: speed, at: time),
+        guard restDetectionEnabled,
+              let transition = detector.update(speed: speed, at: time),
               let current = currentSegment else { return [] }
 
         switch transition {
         case .restStarted(let since):
-            openSegment(type: .rest, origin: .autoDetected, at: max(since, current.startedAt))
+            openSegment(.init(type: .rest, origin: .autoDetected), at: max(since, current.startedAt))
             state = .autoResting
             recentDistances.removeAll()
             return [.restStarted]
         case .restEnded(let since):
             let boundary = max(since, current.startedAt)
-            openSegment(type: .run, origin: .free, at: boundary)
+            openSegment(context, at: boundary)
             state = .running
             return [.restEnded(restDuration: boundary.timeIntervalSince(current.startedAt))]
         }

@@ -2,8 +2,9 @@ import CoreLocation
 import Foundation
 import SwiftUI
 
-/// フリーランの計測を取りまとめる。
-/// GPS（CoreLocation）・1秒ごとのタイマー・音声案内・イヤホン操作を `RunRecorder` につなぐ。
+/// ランの計測を取りまとめる（フリーランとメニューラン）。
+/// GPS（CoreLocation）・1秒ごとのタイマー・音声案内・イヤホン操作を `RunRecorder` につなぎ、
+/// メニューランでは `GuidedSessionEngine` でステップを進める。
 @MainActor
 @Observable
 final class RunTracker {
@@ -25,7 +26,19 @@ final class RunTracker {
     /// 計測画面を表示するか
     var isSessionPresented = false
 
+    /// メニューランのときのステップ進行（フリーランでは nil）
+    private(set) var guide: GuidedSessionEngine?
+    /// メニューランのときのメニュー
+    private(set) var activePlan: TrainingPlan?
+
     var state: RunRecorder.State { recorder.state }
+    var isMenuRun: Bool { guide != nil }
+
+    /// メニューランの今のステップの状態（画面表示用）
+    func guidedStatus(at date: Date = .now) -> GuidedSessionEngine.Status? {
+        guard let guide, let current = guide.currentStep else { return nil }
+        return guide.status(progress: stepProgress(of: current, at: date))
+    }
 
     func snapshot(at date: Date = .now) -> RunRecorder.Snapshot {
         recorder.snapshot(at: date)
@@ -93,17 +106,38 @@ final class RunTracker {
         }
     }
 
-    func start() {
+    /// ランを開始する。`plan` を渡すとメニューラン、nil ならフリーラン。
+    func start(plan: TrainingPlan? = nil) {
         guard recorder.state == .idle else { return }
         finishedSession = nil
-        recorder = RunRecorder(settings: .init(
-            distanceAnnouncementMeters: distanceAnnouncementMeters,
-            timeAnnouncementSeconds: timeAnnouncementSeconds
-        ))
-        prepareLocation()
-        // 画面をロックしても計測を続ける（前面にいる間に開始する必要がある）
-        backgroundSession = CLBackgroundActivitySession()
-        apply(recorder.start(at: .now))
+        let now = Date.now
+
+        if let plan {
+            // メニューランでは、距離・時間の定期読み上げの代わりにステップごとに案内する
+            var engine = GuidedSessionEngine(plan: plan)
+            recorder = RunRecorder(settings: .init(distanceAnnouncementMeters: 0, timeAnnouncementSeconds: 0))
+            activePlan = plan
+            guard let first = engine.currentStep else { return }
+            recorder.restDetectionEnabled = first.step.kind != .rest
+            prepareLocation()
+            backgroundSession = CLBackgroundActivitySession()
+            _ = recorder.start(at: now, context: Self.context(for: first))
+            announcer.speak(SpeechText.planStarted(plan.name, totalSteps: engine.steps.count))
+            let events = engine.start()
+            guide = engine
+            applyGuide(events, at: now)
+        } else {
+            guide = nil
+            activePlan = nil
+            recorder = RunRecorder(settings: .init(
+                distanceAnnouncementMeters: distanceAnnouncementMeters,
+                timeAnnouncementSeconds: timeAnnouncementSeconds
+            ))
+            prepareLocation()
+            // 画面をロックしても計測を続ける（前面にいる間に開始する必要がある）
+            backgroundSession = CLBackgroundActivitySession()
+            apply(recorder.start(at: now))
+        }
         isSessionPresented = true
         startLocationUpdates()
         startTicking()
@@ -123,10 +157,20 @@ final class RunTracker {
         stopUpdates()
     }
 
+    /// メニューランで今のステップを終えて次へ進む（画面の「次へ」、イヤホンの2回押し）。
+    func skipStep() {
+        guard var engine = guide, recorder.state != .idle, recorder.state != .finished else { return }
+        let events = engine.skip()
+        guide = engine
+        applyGuide(events, at: .now)
+    }
+
     /// 記録を保存または破棄したあと、待機状態に戻す。
     func reset() {
         stopUpdates()
         recorder = RunRecorder()
+        guide = nil
+        activePlan = nil
         finishedSession = nil
         isSessionPresented = false
         updateAudioRouting()
@@ -159,7 +203,8 @@ final class RunTracker {
         case (.primary, .paused):
             resume()
         case (.nextTrack, .running), (.nextTrack, .autoResting), (.nextTrack, .paused):
-            announceStatus()
+            // メニューランでは「次のステップへ」、フリーランでは「現在の状況を読み上げ」
+            if isMenuRun { skipStep() } else { announceStatus() }
         case (.nextTrack, .idle):
             announcer.speak(SpeechText.startHint)
         case (.previousTrack, .paused):
@@ -214,12 +259,73 @@ final class RunTracker {
     private func apply(_ events: [RunRecorder.Event]) {
         guard !events.isEmpty else { return }
         for event in events {
-            announcer.speak(SpeechText.text(for: event))
-            if case .finished(let session) = event {
+            switch event {
+            case .restStarted where isMenuRun:
+                // メニューランでは止まった時間をステップに含めない（一時停止として扱う）
+                announcer.speak(SpeechText.guidedAutoPaused)
+            case .restEnded where isMenuRun:
+                announcer.speak(SpeechText.guidedAutoResumed)
+            case .finished(var session):
+                session.planID = activePlan?.id
+                session.planName = activePlan?.name
+                announcer.speak(SpeechText.text(for: .finished(session)))
                 finishedSession = session
+            default:
+                announcer.speak(SpeechText.text(for: event))
             }
         }
         updateNowPlaying()
+    }
+
+    // MARK: メニューラン
+
+    /// 区間を作るときの情報（どのステップの区間か）。
+    private static func context(for scheduled: ScheduledStep) -> RunRecorder.SegmentContext {
+        RunRecorder.SegmentContext(
+            type: scheduled.step.kind == .rest ? .rest : .run,
+            origin: .planned,
+            planStepID: scheduled.step.id,
+            stepIndex: scheduled.index,
+            stepTitle: scheduled.title,
+            plannedEnd: scheduled.step.end
+        )
+    }
+
+    private func stepProgress(of scheduled: ScheduledStep, at date: Date) -> GuidedSessionEngine.Progress {
+        let progress = recorder.progress(ofStep: scheduled.index, at: date)
+        return .init(elapsedSeconds: progress.seconds, distanceMeters: progress.meters)
+    }
+
+    /// 位置の更新・1秒ごとに呼び、ステップの終わりや残りの案内を判定する。
+    private func advanceGuide(at date: Date) {
+        // 一時停止中（自動・手動）はステップの時間が止まっているので判定しない
+        guard var engine = guide, recorder.state == .running, let current = engine.currentStep else { return }
+        let snapshot = recorder.snapshot(at: date)
+        let events = engine.update(
+            progress: stepProgress(of: current, at: date),
+            currentPace: snapshot.currentPace,
+            at: date
+        )
+        guide = engine
+        applyGuide(events, at: date)
+    }
+
+    private func applyGuide(_ events: [GuidedSessionEngine.Event], at date: Date) {
+        for event in events {
+            if let text = SpeechText.text(for: event) {
+                announcer.speak(text)
+            }
+            switch event {
+            case .stepStarted(let scheduled, _):
+                // 予定のレストでは、立ち止まっていても自動の一時停止にしない
+                recorder.restDetectionEnabled = scheduled.step.kind != .rest
+                recorder.switchStep(to: Self.context(for: scheduled), at: date)
+            case .planCompleted:
+                finish()
+            default:
+                break
+            }
+        }
     }
 
     // MARK: 位置情報・タイマー
@@ -253,6 +359,7 @@ final class RunTracker {
             speed: location.speed
         )
         apply(recorder.add(sample))
+        advanceGuide(at: location.timestamp)
     }
 
     private func startTicking() {
@@ -261,7 +368,9 @@ final class RunTracker {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self else { return }
-                self.apply(self.recorder.tick(at: .now))
+                let now = Date.now
+                self.apply(self.recorder.tick(at: now))
+                self.advanceGuide(at: now)
             }
         }
     }
