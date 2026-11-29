@@ -82,20 +82,29 @@ struct GuidedStepCard: View {
 
     // MARK: 表示内容
 
+    /// 回数で行う筋トレの種目か
+    private var isRepExercise: Bool {
+        status.step.step.kind == .exercise && status.remainingSeconds == nil
+    }
+
     private var mainValue: String {
+        if isRepExercise { return "\(status.step.step.reps ?? 0)回" }
         if let meters = status.remainingMeters { return Format.distance(meters) }
         if let seconds = status.remainingSeconds { return Format.clock(seconds.rounded(.up)) }
         return Format.clock(status.progress.elapsedSeconds)
     }
 
     private var spokenMainValue: String {
+        if isRepExercise { return "\(status.step.step.reps ?? 0)回" }
         if let meters = status.remainingMeters { return SpeechText.distance(meters) }
         if let seconds = status.remainingSeconds { return SpeechText.duration(seconds.rounded(.up)) }
         return SpeechText.duration(status.progress.elapsedSeconds)
     }
 
     private var mainLabel: String {
-        status.remainingMeters != nil || status.remainingSeconds != nil ? "残り" : "経過（次へ進むまで）"
+        if isRepExercise { return status.step.step.weightText }
+        if status.step.step.kind == .exercise { return "残り・\(status.step.step.weightText)" }
+        return status.remainingMeters != nil || status.remainingSeconds != nil ? "残り" : "経過（次へ進むまで）"
     }
 
     /// 目標の範囲内ならアクセント色。色だけに頼らないよう、読み上げでは言葉でも伝える

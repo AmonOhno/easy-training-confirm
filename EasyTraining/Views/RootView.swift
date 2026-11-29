@@ -6,6 +6,7 @@ struct RootView: View {
     @Environment(\.modelContext) private var modelContext
     /// テンプレートは初回だけ入れる（全部消したあとに復活させない）
     @AppStorage("didSeedTemplates") private var didSeedTemplates = false
+    @AppStorage("didSeedStrengthTemplates") private var didSeedStrengthTemplates = false
 
     var body: some View {
         @Bindable var tracker = tracker
@@ -13,6 +14,9 @@ struct RootView: View {
         TabView {
             Tab("ラン", systemImage: "figure.run") {
                 RunHomeView()
+            }
+            Tab("筋トレ", systemImage: "dumbbell") {
+                StrengthHomeView()
             }
             Tab("メニュー", systemImage: "list.bullet") {
                 PlanListView()
@@ -29,9 +33,14 @@ struct RootView: View {
                 .tint(Theme.accent)
         }
         .task {
-            guard !didSeedTemplates else { return }
-            PlanSeeder.seedIfNeeded(in: modelContext)
-            didSeedTemplates = true
+            if !didSeedTemplates {
+                PlanSeeder.seedIfNeeded(in: modelContext)
+                didSeedTemplates = true
+            }
+            if !didSeedStrengthTemplates {
+                PlanSeeder.seedStrengthIfNeeded(in: modelContext)
+                didSeedStrengthTemplates = true
+            }
         }
     }
 }

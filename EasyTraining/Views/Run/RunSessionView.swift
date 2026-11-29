@@ -38,9 +38,14 @@ private struct LiveRunView: View {
             let snapshot = tracker.snapshot(at: context.date)
             let guided = tracker.guidedStatus(at: context.date)
             VStack(spacing: 24) {
-                StatusBadge(snapshot: snapshot, isMenuRun: tracker.isMenuRun, stepKind: guided?.step.step.kind)
+                StatusBadge(
+                    snapshot: snapshot,
+                    isMenuRun: tracker.isMenuRun,
+                    isStrength: tracker.isStrength,
+                    stepKind: guided?.step.step.kind
+                )
 
-                if tracker.locationStatus == .denied {
+                if tracker.locationStatus == .denied && !tracker.isStrength {
                     locationDeniedBanner
                 }
 
@@ -76,7 +81,9 @@ private struct LiveRunView: View {
                 controls(for: snapshot.state)
 
                 if tracker.isEarphoneControlActive {
-                    Text(tracker.isMenuRun
+                    Text(tracker.isStrength
+                         ? "イヤホン：1回押しでセット完了・次へ、2回押しで今の状況、3回押しで一時停止／再開"
+                         : tracker.isMenuRun
                          ? "イヤホン：1回押しで一時停止／再開、2回押しで次のステップへ、一時停止中に3回押しで終了"
                          : "イヤホン：1回押しで一時停止／再開、2回押しで現在の状況、一時停止中に3回押しで終了")
                         .font(.footnote)
@@ -99,6 +106,33 @@ private struct LiveRunView: View {
 
     @ViewBuilder
     private func metrics(_ snapshot: RunRecorder.Snapshot) -> some View {
+        if tracker.isStrength {
+            strengthMetrics(snapshot)
+        } else {
+            runMetrics(snapshot)
+        }
+    }
+
+    /// 筋トレ：経過時間と終えたセット数
+    @ViewBuilder
+    private func strengthMetrics(_ snapshot: RunRecorder.Snapshot) -> some View {
+        let currentIndex = tracker.guidedStatus().map { $0.step.index } ?? 0
+        let doneSets = tracker.guide?.steps.prefix(currentIndex).filter { $0.step.kind == .exercise }.count ?? 0
+        let totalSets = tracker.guide?.steps.filter { $0.step.kind == .exercise }.count ?? 0
+        MetricView(
+            title: "経過時間",
+            value: Format.clock(snapshot.elapsedTime),
+            spokenValue: SpeechText.duration(snapshot.elapsedTime)
+        )
+        MetricView(
+            title: "セット",
+            value: "\(doneSets) / \(totalSets)",
+            spokenValue: "\(totalSets)セット中 \(doneSets)セット完了"
+        )
+    }
+
+    @ViewBuilder
+    private func runMetrics(_ snapshot: RunRecorder.Snapshot) -> some View {
         if tracker.isMenuRun {
             MetricView(
                 title: "走行時間",
@@ -131,11 +165,24 @@ private struct LiveRunView: View {
         }
     }
 
+    /// 筋トレの主ボタンの名前（種目なら「セット完了」、レストなら「レストを終える」）
+    private var primaryStrengthLabel: String {
+        tracker.guidedStatus()?.step.step.kind == .rest ? "レストを終える" : "セット完了"
+    }
+
     @ViewBuilder
     private func controls(for state: RunRecorder.State) -> some View {
         switch state {
         case .running, .autoResting:
-            if tracker.isMenuRun {
+            if tracker.isStrength {
+                // 筋トレは「セット完了」がいちばん多い操作なので大きく
+                VStack(spacing: 12) {
+                    Button(primaryStrengthLabel, systemImage: "checkmark") { tracker.skipStep() }
+                        .buttonStyle(PrimaryButtonStyle())
+                    Button("一時停止", systemImage: "pause.fill") { tracker.pause() }
+                        .buttonStyle(SecondaryButtonStyle())
+                }
+            } else if tracker.isMenuRun {
                 HStack(spacing: 16) {
                     Button("一時停止", systemImage: "pause.fill") { tracker.pause() }
                         .buttonStyle(PrimaryButtonStyle())
@@ -182,6 +229,7 @@ private struct LiveRunView: View {
 private struct StatusBadge: View {
     let snapshot: RunRecorder.Snapshot
     var isMenuRun = false
+    var isStrength = false
     /// メニューランの今のステップの種類
     var stepKind: StepKind?
 
@@ -198,6 +246,7 @@ private struct StatusBadge: View {
     private var title: String {
         switch snapshot.state {
         case .running where stepKind == .rest: return "レスト"
+        case .running where isStrength: return "トレーニング中"
         case .running: return "走行中"
         case .autoResting where isMenuRun: return "一時停止中（停止を検知）"
         case .autoResting: return "レスト中（自動検知）"
@@ -210,6 +259,7 @@ private struct StatusBadge: View {
     private var symbol: String {
         switch snapshot.state {
         case .running where stepKind == .rest: return "pause.circle"
+        case .running where isStrength: return "dumbbell"
         case .running: return "figure.run"
         case .autoResting: return "figure.stand"
         case .paused: return "pause.fill"

@@ -33,6 +33,8 @@ final class RunTracker {
 
     var state: RunRecorder.State { recorder.state }
     var isMenuRun: Bool { guide != nil }
+    /// 筋トレのメニューを実行中か（GPS は使わない）
+    var isStrength: Bool { activePlan?.kind == .strength }
 
     /// メニューランの今のステップの状態（画面表示用）
     func guidedStatus(at date: Date = .now) -> GuidedSessionEngine.Status? {
@@ -106,7 +108,7 @@ final class RunTracker {
         }
     }
 
-    /// ランを開始する。`plan` を渡すとメニューラン、nil ならフリーラン。
+    /// 開始する。`plan` を渡すとメニュー（ランまたは筋トレ）、nil ならフリーラン。
     func start(plan: TrainingPlan? = nil) {
         guard recorder.state == .idle else { return }
         finishedSession = nil
@@ -118,11 +120,18 @@ final class RunTracker {
             recorder = RunRecorder(settings: .init(distanceAnnouncementMeters: 0, timeAnnouncementSeconds: 0))
             activePlan = plan
             guard let first = engine.currentStep else { return }
-            recorder.restDetectionEnabled = first.step.kind != .rest
-            prepareLocation()
-            backgroundSession = CLBackgroundActivitySession()
-            _ = recorder.start(at: now, context: Self.context(for: first))
-            announcer.speak(SpeechText.planStarted(plan.name, totalSteps: engine.steps.count))
+            if plan.kind == .strength {
+                // 筋トレは GPS を使わず、止まったことの自動検知もしない
+                recorder.restDetectionEnabled = false
+                _ = recorder.start(at: now, context: Self.context(for: first))
+                announcer.speak(SpeechText.strengthStarted(plan.name))
+            } else {
+                recorder.restDetectionEnabled = first.step.kind != .rest
+                prepareLocation()
+                backgroundSession = CLBackgroundActivitySession()
+                _ = recorder.start(at: now, context: Self.context(for: first))
+                announcer.speak(SpeechText.planStarted(plan.name, totalSteps: engine.steps.count))
+            }
             let events = engine.start()
             guide = engine
             applyGuide(events, at: now)
@@ -139,7 +148,13 @@ final class RunTracker {
             apply(recorder.start(at: now))
         }
         isSessionPresented = true
-        startLocationUpdates()
+        if isStrength {
+            // 筋トレは GPS を使わないため、画面をロックすると（イヤホン操作を使っていない場合）
+            // アプリが止まり、レストの案内が流れなくなる。筋トレ中は画面を自動でロックしない
+            UIApplication.shared.isIdleTimerDisabled = true
+        } else {
+            startLocationUpdates()
+        }
         startTicking()
         updateAudioRouting()
     }
@@ -194,6 +209,10 @@ final class RunTracker {
     // MARK: イヤホン操作
 
     private func handle(_ command: RemoteCommand) {
+        if isStrength, recorder.state != .idle, recorder.state != .finished {
+            handleStrength(command)
+            return
+        }
         // 1回押しは、状態に応じて開始・一時停止・再開を切り替える
         switch (command, recorder.state) {
         case (.primary, .idle):
@@ -213,6 +232,25 @@ final class RunTracker {
             announcer.speak(SpeechText.finishHint)
         default:
             break
+        }
+    }
+
+    /// 筋トレ中のイヤホン操作。いちばん多い「セット完了」を1回押しに割り当てる。
+    /// - 1回押し：セット完了・次へ（一時停止中なら再開）
+    /// - 2回押し：今の状況と次の種目を読み上げ
+    /// - 3回押し：一時停止・再開
+    private func handleStrength(_ command: RemoteCommand) {
+        switch (command, recorder.state) {
+        case (.primary, .paused), (.previousTrack, .paused):
+            resume()
+        case (.primary, _):
+            skipStep()
+        case (.nextTrack, _):
+            if let status = guidedStatus() {
+                announcer.speak(SpeechText.strengthStatus(status))
+            }
+        case (.previousTrack, _):
+            pause()
         }
     }
 
@@ -242,10 +280,10 @@ final class RunTracker {
         let detail: String
         switch recorder.state {
         case .idle: detail = "ボタンを押してスタート"
-        case .running: detail = "走行中"
+        case .running: detail = isStrength ? "筋トレ中" : "走行中"
         case .autoResting: detail = "レスト中"
         case .paused: detail = "一時停止中"
-        case .finished: detail = "ラン終了"
+        case .finished: detail = isStrength ? "筋トレ終了" : "ラン終了"
         }
         remote.updateNowPlaying(
             title: "かんたんトレーニング",
@@ -268,7 +306,10 @@ final class RunTracker {
             case .finished(var session):
                 session.planID = activePlan?.id
                 session.planName = activePlan?.name
-                announcer.speak(SpeechText.text(for: .finished(session)))
+                session.isStrength = isStrength
+                announcer.speak(isStrength
+                    ? SpeechText.strengthFinished(session)
+                    : SpeechText.text(for: .finished(session)))
                 finishedSession = session
             default:
                 announcer.speak(SpeechText.text(for: event))
@@ -286,7 +327,7 @@ final class RunTracker {
             origin: .planned,
             planStepID: scheduled.step.id,
             stepIndex: scheduled.index,
-            stepTitle: scheduled.title,
+            stepTitle: scheduled.recordTitle,
             plannedEnd: scheduled.step.end
         )
     }
@@ -312,13 +353,17 @@ final class RunTracker {
 
     private func applyGuide(_ events: [GuidedSessionEngine.Event], at date: Date) {
         for event in events {
-            if let text = SpeechText.text(for: event) {
+            if isStrength, case .stepStarted(let scheduled, let previousKind) = event {
+                // 筋トレでは、レストの案内で次の種目も伝える
+                let next = guide?.nextStep
+                announcer.speak(SpeechText.strengthStep(scheduled, next: next, previousKind: previousKind))
+            } else if let text = SpeechText.text(for: event) {
                 announcer.speak(text)
             }
             switch event {
             case .stepStarted(let scheduled, _):
-                // 予定のレストでは、立ち止まっていても自動の一時停止にしない
-                recorder.restDetectionEnabled = scheduled.step.kind != .rest
+                // 予定のレストでは、立ち止まっていても自動の一時停止にしない（筋トレでは常に検知しない）
+                recorder.restDetectionEnabled = !isStrength && scheduled.step.kind != .rest
                 recorder.switchStep(to: Self.context(for: scheduled), at: date)
             case .planCompleted:
                 finish()
@@ -376,6 +421,7 @@ final class RunTracker {
     }
 
     private func stopUpdates() {
+        UIApplication.shared.isIdleTimerDisabled = false
         locationTask?.cancel()
         locationTask = nil
         tickTask?.cancel()

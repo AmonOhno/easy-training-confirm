@@ -81,6 +81,72 @@ enum SpeechText {
         return text
     }
 
+    // MARK: 筋トレ
+
+    static func strengthStarted(_ planName: String) -> String {
+        "筋トレ、\(planName)を開始します。セットが終わったら、ボタンで次へ進んでください。"
+    }
+
+    /// 筋トレのステップ開始の案内。
+    /// 例：「ベンチプレス、60キロ、10回。1セット目、3セット中。」「レスト、1分30秒。次は、ベンチプレス、2セット目。」
+    static func strengthStep(_ scheduled: ScheduledStep, next: ScheduledStep?, previousKind: StepKind?) -> String {
+        let step = scheduled.step
+        if step.kind == .rest {
+            let seconds = stepSeconds(step)
+            var text = seconds > 0 ? "レスト、\(duration(seconds))。" : "レスト。"
+            if let next, next.step.kind == .exercise {
+                text += "次は、\(exerciseName(next))。"
+            }
+            return text
+        }
+        var text = previousKind == .rest ? "スタート。" : ""
+        text += "\(exerciseName(scheduled, includeSet: false))、\(exerciseAmount(step))。"
+        if let repetition = scheduled.repetition {
+            text += "\(repetition.current)セット目、\(repetition.total)セット中。"
+        }
+        return text
+    }
+
+    /// 筋トレの2回押しで読み上げる今の状況。
+    static func strengthStatus(_ status: GuidedSessionEngine.Status) -> String {
+        if status.step.step.kind == .rest {
+            var text = "レスト中"
+            if let remaining = status.remainingSeconds { text += "、残り\(duration(remaining.rounded(.up)))" }
+            text += "。"
+            if let next = status.next { text += "次は、\(exerciseName(next))、\(exerciseAmount(next.step))。" }
+            return text
+        }
+        return "今は、\(exerciseName(status.step))、\(exerciseAmount(status.step.step))。"
+    }
+
+    static func strengthFinished(_ session: RunSession) -> String {
+        "トレーニングを終了しました。\(session.completedSetCount)セット、時間 \(duration(session.elapsedTime))。お疲れさまでした。"
+    }
+
+    /// 例：「ベンチプレス、2セット目」
+    private static func exerciseName(_ scheduled: ScheduledStep, includeSet: Bool = true) -> String {
+        guard includeSet, let repetition = scheduled.repetition else { return scheduled.step.displayName }
+        return "\(scheduled.step.displayName)、\(repetition.current)セット目"
+    }
+
+    /// 例：「60キロ、10回」「15回」「30秒」
+    private static func exerciseAmount(_ step: PlanStep) -> String {
+        var parts: [String] = []
+        if let weight = step.weightKg, weight > 0 {
+            parts.append(weight == weight.rounded() ? "\(Int(weight))キロ" : String(format: "%.1fキロ", weight))
+        }
+        switch step.end {
+        case .time(let seconds): parts.append(duration(seconds))
+        default: parts.append("\(step.reps ?? 0)回")
+        }
+        return parts.joined(separator: "、")
+    }
+
+    private static func stepSeconds(_ step: PlanStep) -> TimeInterval {
+        if case .time(let seconds) = step.end { return seconds }
+        return 0
+    }
+
     /// メニューラン中に止まったことを検知したとき（ステップの時間は止める）。
     static let guidedAutoPaused = "止まっているため、一時停止します。"
     static let guidedAutoResumed = "再開します。"
