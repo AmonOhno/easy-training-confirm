@@ -4,7 +4,8 @@ import Foundation
 enum Format {
     /// 計測中の時間表示（例：4:05、1:02:03）
     static func clock(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds.rounded()))
+        // ストップウォッチと同じく切り捨て（小数の誤差で 1 秒少なく見えないよう、わずかに足す）
+        let total = max(0, Int((seconds + 0.001).rounded(.down)))
         let h = total / 3600
         let m = (total % 3600) / 60
         let s = total % 60

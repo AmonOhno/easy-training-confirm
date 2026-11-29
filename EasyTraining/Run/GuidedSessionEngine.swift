@@ -119,6 +119,14 @@ struct GuidedSessionEngine: Sendable {
         return events
     }
 
+    /// ステップが本来終わった時刻。時間のステップでは、判定した時刻から超過分をさかのぼる。
+    /// 距離・手動のステップは判定した時刻のまま。
+    static func completionTime(of scheduled: ScheduledStep, progress: Progress, detectedAt date: Date) -> Date {
+        guard case .time(let target) = scheduled.step.end else { return date }
+        let overshoot = max(0, progress.elapsedSeconds - target)
+        return date.addingTimeInterval(-overshoot)
+    }
+
     /// 画面表示用の、今のステップの状態。
     func status(progress: Progress) -> Status? {
         guard let current = currentStep else { return nil }

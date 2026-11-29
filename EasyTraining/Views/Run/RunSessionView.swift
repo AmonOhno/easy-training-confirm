@@ -33,8 +33,8 @@ private struct LiveRunView: View {
     @State private var confirmsFinish = false
 
     var body: some View {
-        // 1秒ごとに表示を更新する（一時停止中のレスト時間も進める）
-        TimelineView(.periodic(from: .now, by: 1)) { context in
+        // 0.25秒ごとに表示を更新する（秒の変わり目に合わせて、残り時間が一定の間隔で減るようにする）
+        TimelineView(.periodic(from: .now, by: 0.25)) { context in
             let snapshot = tracker.snapshot(at: context.date)
             let guided = tracker.guidedStatus(at: context.date)
             VStack(spacing: 24) {
@@ -98,7 +98,11 @@ private struct LiveRunView: View {
             }
             .padding(24)
         }
-        .confirmationDialog("ランを終了しますか？", isPresented: $confirmsFinish, titleVisibility: .visible) {
+        .confirmationDialog(
+            tracker.isStrength ? "トレーニングを終了しますか？" : "ランを終了しますか？",
+            isPresented: $confirmsFinish,
+            titleVisibility: .visible
+        ) {
             Button("終了する", role: .destructive) { tracker.finish() }
             Button("続ける", role: .cancel) {}
         }

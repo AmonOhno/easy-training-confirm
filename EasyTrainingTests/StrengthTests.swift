@@ -132,3 +132,62 @@ struct StrengthSpeechTests {
         #expect(SpeechText.strengthFinished(session) == "トレーニングを終了しました。2セット、時間 25分。お疲れさまでした。")
     }
 }
+
+@Suite("時間のずれ")
+struct TimingTests {
+    @Test("時間のステップは、判定が遅れても本来の終わりの時刻で区切る")
+    func completionTimeRemovesOvershoot() {
+        let rest = PlanTemplates.upperBody.flattenedSteps()[1]  // レスト 90秒
+        let detectedAt = at(1000.7)
+        let progress = GuidedSessionEngine.Progress(elapsedSeconds: 90.7, distanceMeters: 0)
+        #expect(GuidedSessionEngine.completionTime(of: rest, progress: progress, detectedAt: detectedAt) == at(1000))
+
+        // 回数の種目（手動）は判定した時刻のまま
+        let bench = PlanTemplates.upperBody.flattenedSteps()[0]
+        #expect(GuidedSessionEngine.completionTime(of: bench, progress: progress, detectedAt: detectedAt) == detectedAt)
+    }
+
+    @Test("時間のステップを続けても、合計時間はメニューどおりになる")
+    func noAccumulatedDrift() {
+        // 1:40 → 0:40 → 1:30 → 0:40 → 1:30（合計 6:00）
+        let durations: [TimeInterval] = [100, 40, 90, 40, 90]
+        let plan = TrainingPlan(name: "時間", kind: .strength, items: durations.enumerated().map { index, seconds in
+            .step(index.isMultiple(of: 2)
+                  ? .exercise("種目\(index)", seconds: seconds)
+                  : PlanStep(kind: .rest, end: .time(seconds: seconds)))
+        })
+        var engine = GuidedSessionEngine(plan: plan)
+        var recorder = RunRecorder(settings: .init(distanceAnnouncementMeters: 0, timeAnnouncementSeconds: 0))
+        recorder.restDetectionEnabled = false
+        func context(_ step: ScheduledStep) -> RunRecorder.SegmentContext {
+            .init(type: step.step.kind == .rest ? .rest : .run, origin: .planned, stepIndex: step.index, plannedEnd: step.step.end)
+        }
+        _ = recorder.start(at: at(0), context: context(engine.steps[0]))
+        _ = engine.start()
+
+        // 0.25秒ごとの見回りより少し遅れて（0.3秒おきに）判定する
+        var now: TimeInterval = 0
+        var finishedAt: Date?
+        while finishedAt == nil, now < 1000 {
+            now += 0.3
+            guard let current = engine.currentStep else { break }
+            let raw = recorder.progress(ofStep: current.index, at: at(now))
+            let progress = GuidedSessionEngine.Progress(elapsedSeconds: raw.seconds, distanceMeters: 0)
+            let events = engine.update(progress: progress, currentPace: nil, at: at(now))
+            let boundary = events.contains(.stepCompleted(index: current.index))
+                ? GuidedSessionEngine.completionTime(of: current, progress: progress, detectedAt: at(now))
+                : at(now)
+            for event in events {
+                if case .stepStarted(let next, _) = event { recorder.switchStep(to: context(next), at: boundary) }
+                if case .planCompleted = event { finishedAt = boundary }
+            }
+        }
+        guard let finishedAt, case .finished(let session) = recorder.finish(at: finishedAt).first else {
+            Issue.record("終了しませんでした")
+            return
+        }
+        #expect(abs(session.elapsedTime - 360) < 0.001)
+        #expect(Format.clock(session.elapsedTime) == "6:00")
+        #expect(session.stepResults.map { $0.duration.rounded() } == durations)
+    }
+}
