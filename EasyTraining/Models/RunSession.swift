@@ -77,6 +77,8 @@ struct RunSession: Identifiable, Codable, Equatable {
     /// メニューランのときのみ
     var planID: UUID?
     var planName: String?
+    /// 筋トレの記録か。筋トレも同じ形で記録する（種目の1セット＝走行区間、セット間のレスト＝レスト区間、距離は 0）
+    var isStrength: Bool
     var segments: [RunSegment]
     var route: [RoutePoint]
 
@@ -86,6 +88,7 @@ struct RunSession: Identifiable, Codable, Equatable {
         endedAt: Date,
         planID: UUID? = nil,
         planName: String? = nil,
+        isStrength: Bool = false,
         segments: [RunSegment] = [],
         route: [RoutePoint] = []
     ) {
@@ -94,11 +97,17 @@ struct RunSession: Identifiable, Codable, Equatable {
         self.endedAt = endedAt
         self.planID = planID
         self.planName = planName
+        self.isStrength = isStrength
         self.segments = segments
         self.route = route
     }
 
     var isMenuRun: Bool { planID != nil }
+
+    /// 筋トレで終えたセット数（予定どおり行った種目のステップの数）
+    var completedSetCount: Int {
+        Set(segments.filter { $0.origin == .planned && $0.type == .run }.compactMap(\.stepIndex)).count
+    }
 
     /// 開始から終了までの経過時間
     var elapsedTime: TimeInterval { endedAt.timeIntervalSince(startedAt) }

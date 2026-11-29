@@ -30,36 +30,11 @@ struct RunSummaryView: View {
                 .padding(.top, 32)
 
                 LazyVGrid(columns: columns, spacing: 24) {
-                    MetricView(
-                        title: "距離",
-                        value: Format.distance(session.totalDistanceMeters),
-                        spokenValue: SpeechText.distance(session.totalDistanceMeters)
-                    )
-                    MetricView(
-                        title: "走行時間",
-                        value: Format.clock(session.runTime),
-                        spokenValue: SpeechText.duration(session.runTime)
-                    )
-                    MetricView(
-                        title: "平均ペース",
-                        value: session.averageRunPaceSecondsPerKm.map { "\(Format.pace($0))/km" } ?? "--",
-                        spokenValue: session.averageRunPaceSecondsPerKm.map(SpeechText.pace) ?? "不明"
-                    )
-                    MetricView(
-                        title: "レスト",
-                        value: Format.clock(session.restTime),
-                        spokenValue: SpeechText.duration(session.restTime)
-                    )
-                    MetricView(
-                        title: "経過時間",
-                        value: Format.clock(session.elapsedTime),
-                        spokenValue: SpeechText.duration(session.elapsedTime)
-                    )
-                    MetricView(
-                        title: "レスト回数",
-                        value: "\(restCount)回",
-                        spokenValue: "\(restCount)回"
-                    )
+                    if session.isStrength {
+                        strengthMetrics
+                    } else {
+                        runMetrics
+                    }
                 }
                 .padding(24)
                 .background(Theme.surface, in: .rect(cornerRadius: 24))
@@ -81,6 +56,61 @@ struct RunSummaryView: View {
             Button("破棄する", role: .destructive, action: onDiscard)
             Button("キャンセル", role: .cancel) {}
         }
+    }
+
+    /// 筋トレのまとめ
+    @ViewBuilder
+    private var strengthMetrics: some View {
+        MetricView(
+            title: "時間",
+            value: Format.clock(session.elapsedTime),
+            spokenValue: SpeechText.duration(session.elapsedTime)
+        )
+        MetricView(
+            title: "セット",
+            value: "\(session.completedSetCount)",
+            spokenValue: "\(session.completedSetCount)セット"
+        )
+        MetricView(
+            title: "レスト",
+            value: Format.clock(session.restTime),
+            spokenValue: SpeechText.duration(session.restTime)
+        )
+    }
+
+    /// ランのまとめ
+    @ViewBuilder
+    private var runMetrics: some View {
+        MetricView(
+            title: "距離",
+            value: Format.distance(session.totalDistanceMeters),
+            spokenValue: SpeechText.distance(session.totalDistanceMeters)
+        )
+        MetricView(
+            title: "走行時間",
+            value: Format.clock(session.runTime),
+            spokenValue: SpeechText.duration(session.runTime)
+        )
+        MetricView(
+            title: "平均ペース",
+            value: session.averageRunPaceSecondsPerKm.map { "\(Format.pace($0))/km" } ?? "--",
+            spokenValue: session.averageRunPaceSecondsPerKm.map(SpeechText.pace) ?? "不明"
+        )
+        MetricView(
+            title: "レスト",
+            value: Format.clock(session.restTime),
+            spokenValue: SpeechText.duration(session.restTime)
+        )
+        MetricView(
+            title: "経過時間",
+            value: Format.clock(session.elapsedTime),
+            spokenValue: SpeechText.duration(session.elapsedTime)
+        )
+        MetricView(
+            title: "レスト回数",
+            value: "\(restCount)回",
+            spokenValue: "\(restCount)回"
+        )
     }
 
     private var restCount: Int {
@@ -135,7 +165,7 @@ struct StepResultsView: View {
         switch result.plannedEnd {
         case .distance(let meters): return Format.compactDistance(meters)
         case .time(let seconds): return Format.compactDuration(seconds)
-        case .manual, nil: return "手動"
+        case .manual, nil: return "ボタンで完了"
         }
     }
 

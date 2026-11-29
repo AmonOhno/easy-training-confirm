@@ -6,6 +6,35 @@ enum PlanTemplates {
         [interval1kmX5, interval400mX8, tempoRun, buildUp, lsd]
     }
 
+    /// 筋トレのテンプレート
+    static var strength: [TrainingPlan] {
+        [bodyweightBeginner, upperBody]
+    }
+
+    /// 種目を指定セット数くり返すブロック（各セットのあとにレスト）
+    private static func sets(_ count: Int, _ exercise: PlanStep, rest seconds: TimeInterval) -> PlanItem {
+        .repeatBlock(RepeatBlock(count: count, steps: [
+            exercise,
+            PlanStep(kind: .rest, end: .time(seconds: seconds)),
+        ]))
+    }
+
+    static var bodyweightBeginner: TrainingPlan {
+        TrainingPlan(name: "自重トレーニング（初級）", kind: .strength, items: [
+            sets(3, .exercise("スクワット", reps: 15), rest: 60),
+            sets(3, .exercise("腕立て伏せ", reps: 10), rest: 60),
+            sets(3, .exercise("プランク", seconds: 30), rest: 45),
+        ])
+    }
+
+    static var upperBody: TrainingPlan {
+        TrainingPlan(name: "上半身", kind: .strength, items: [
+            sets(3, .exercise("ベンチプレス", reps: 10, weightKg: 60), rest: 90),
+            sets(3, .exercise("ダンベルロウ", reps: 10, weightKg: 20), rest: 90),
+            sets(3, .exercise("ショルダープレス", reps: 10, weightKg: 15), rest: 60),
+        ])
+    }
+
     private static func pace(_ fastest: String, _ slowest: String) -> PaceTarget {
         PaceTarget(fastestSecondsPerKm: seconds(fastest), slowestSecondsPerKm: seconds(slowest))
     }

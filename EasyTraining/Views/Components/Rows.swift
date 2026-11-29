@@ -27,7 +27,7 @@ struct StepRow: View {
                 .frame(width: 24)
                 .foregroundStyle(.tint)
             VStack(alignment: .leading, spacing: 2) {
-                Text(step.kind.displayName)
+                Text(step.displayName)
                     .foregroundStyle(Theme.textPrimary)
                 Text(step.detailText)
                     .font(.caption)

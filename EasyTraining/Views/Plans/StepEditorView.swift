@@ -15,13 +15,22 @@ struct StepEditorView: View {
     @State private var fastestPace: Double
     @State private var slowestPace: Double
     @State private var restStyle: RestStyle
+    // 筋トレの種目
+    @State private var exerciseName: String
+    @State private var reps: Int
+    @State private var weightKg: Double
 
     private let original: PlanStep
+    private let planKind: PlanKind
     private let onSave: (PlanStep) -> Void
 
-    init(step: PlanStep, onSave: @escaping (PlanStep) -> Void) {
+    init(step: PlanStep, planKind: PlanKind = .run, onSave: @escaping (PlanStep) -> Void) {
         original = step
+        self.planKind = planKind
         self.onSave = onSave
+        _exerciseName = State(initialValue: step.exerciseName ?? "")
+        _reps = State(initialValue: step.reps ?? 10)
+        _weightKg = State(initialValue: step.weightKg ?? 0)
 
         _kind = State(initialValue: step.kind)
         _endType = State(initialValue: step.end.type)
@@ -49,14 +58,25 @@ struct StepEditorView: View {
             Form {
                 Section("種類") {
                     Picker("種類", selection: $kind) {
-                        ForEach(StepKind.allCases) { Text($0.displayName).tag($0) }
+                        ForEach(planKind.stepKinds) { Text($0.displayName).tag($0) }
                     }
                     .pickerStyle(.segmented)
                 }
 
-                Section("終わる条件") {
+                if kind == .exercise {
+                    Section {
+                        TextField("種目名（例：ベンチプレス）", text: $exerciseName)
+                        Stepper("重量：\(weightLabel)", value: $weightKg, in: 0...300, step: 2.5)
+                    } header: {
+                        Text("種目")
+                    } footer: {
+                        Text("重量を 0 にすると「自重」になります。")
+                    }
+                }
+
+                Section(kind == .exercise ? "やり方" : "終わる条件") {
                     Picker("終わる条件", selection: $endType) {
-                        ForEach(StepEndType.allCases) { Text($0.displayName).tag($0) }
+                        ForEach(endTypeOptions) { Text(endTypeLabel($0)).tag($0) }
                     }
                     .pickerStyle(.segmented)
 
@@ -70,12 +90,21 @@ struct StepEditorView: View {
                         Stepper("秒：\(seconds)", value: $seconds, in: 0...55, step: 5)
                         LabeledContent("合計", value: Format.compactDuration(totalSeconds))
                     case .manual:
-                        Text("ボタンかイヤホンの操作で次のステップに進みます")
-                            .foregroundStyle(Theme.textSecondary)
+                        if kind == .exercise {
+                            Stepper("回数：\(reps)回", value: $reps, in: 1...100)
+                            Text("セットが終わったら、ボタンかイヤホンの1回押しで次へ進みます")
+                                .foregroundStyle(Theme.textSecondary)
+                        } else {
+                            Text("ボタンかイヤホンの操作で次のステップに進みます")
+                                .foregroundStyle(Theme.textSecondary)
+                        }
                     }
                 }
 
-                if kind == .rest {
+                if kind == .exercise || planKind == .strength {
+                    // 筋トレでは、レストの過ごし方と目標ペースは使わない
+                    EmptyView()
+                } else if kind == .rest {
                     Section("レストの過ごし方") {
                         Picker("レストの過ごし方", selection: $restStyle) {
                             ForEach(RestStyle.allCases) { Text($0.displayName).tag($0) }
@@ -111,7 +140,11 @@ struct StepEditorView: View {
             .onChange(of: slowestPace) { _, newValue in
                 if fastestPace > newValue { fastestPace = newValue }
             }
-            .navigationTitle("ステップ")
+            .onChange(of: kind) { _, _ in
+                // 種類を変えて、その種類で使えない終わり方になったら直す
+                if !endTypeOptions.contains(endType) { endType = endTypeOptions[0] }
+            }
+            .navigationTitle(kind == .exercise ? "種目" : "ステップ")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -133,6 +166,22 @@ struct StepEditorView: View {
     private var totalMeters: Double { Double(kilometers * 1000 + extraMeters) }
     private var totalSeconds: Double { Double(minutes * 60 + seconds) }
 
+    /// 重量の表示（例：60kg、62.5kg、自重）
+    private var weightLabel: String {
+        PlanStep(kind: .exercise, end: .manual, weightKg: weightKg).weightText
+    }
+
+    /// 選べる終わり方（筋トレの種目は「回数」か「時間」、筋トレのレストは「時間」か「手動」）
+    private var endTypeOptions: [StepEndType] {
+        if kind == .exercise { return [.manual, .time] }
+        if planKind == .strength { return [.time, .manual] }
+        return StepEndType.allCases
+    }
+
+    private func endTypeLabel(_ type: StepEndType) -> String {
+        kind == .exercise && type == .manual ? "回数" : type.displayName
+    }
+
     private var isValid: Bool {
         switch endType {
         case .distance: return totalMeters > 0
@@ -149,7 +198,22 @@ struct StepEditorView: View {
         case .time: step.end = .time(seconds: totalSeconds)
         case .manual: step.end = .manual
         }
-        if kind == .rest {
+        if kind == .exercise {
+            let name = exerciseName.trimmingCharacters(in: .whitespacesAndNewlines)
+            step.exerciseName = name.isEmpty ? nil : name
+            step.reps = endType == .manual ? reps : nil
+            step.weightKg = weightKg > 0 ? weightKg : nil
+            step.paceTarget = nil
+            step.restStyle = nil
+            return step
+        }
+        step.exerciseName = nil
+        step.reps = nil
+        step.weightKg = nil
+        if planKind == .strength {
+            step.paceTarget = nil
+            step.restStyle = nil
+        } else if kind == .rest {
             step.paceTarget = nil
             step.restStyle = restStyle
         } else {

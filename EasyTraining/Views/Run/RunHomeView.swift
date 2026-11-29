@@ -4,7 +4,9 @@ import SwiftUI
 /// ランタブのトップ。フリーランの開始と、音声案内・イヤホン操作の設定。
 struct RunHomeView: View {
     @Environment(RunTracker.self) private var tracker
-    @Query(sort: \StoredPlan.sortOrder) private var plans: [StoredPlan]
+    @Query(sort: \StoredPlan.sortOrder) private var allPlans: [StoredPlan]
+
+    private var plans: [StoredPlan] { allPlans.filter { $0.kind == .run } }
 
     private var startFooter: String {
         if tracker.isEarphoneControlActive {

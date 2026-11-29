@@ -204,6 +204,10 @@ struct GuidedSessionEngine: Sendable {
 extension ScheduledStep {
     /// 表示・読み上げ用の名前（例：「2本目 走る」「ウォームアップ」）
     var title: String {
+        if step.kind == .exercise {
+            guard let repetition else { return step.displayName }
+            return "\(step.displayName)（\(repetition.current)/\(repetition.total)セット）"
+        }
         if let repetition, step.kind == .run {
             return "\(repetition.current)本目"
         }
@@ -211,5 +215,10 @@ extension ScheduledStep {
             return "レスト（\(repetition.current)/\(repetition.total)）"
         }
         return step.kind.displayName
+    }
+
+    /// 記録に残す名前。筋トレでは重量と回数も入れる（例：「ベンチプレス（1/3セット） 60kg × 10回」）
+    var recordTitle: String {
+        step.kind == .exercise ? "\(title) \(step.detailText)" : title
     }
 }

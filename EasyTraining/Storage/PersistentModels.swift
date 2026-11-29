@@ -18,10 +18,15 @@ final class StoredPlan {
     var createdAt: Date
     var updatedAt: Date
     var itemsData: Data
+    /// メニューの種類（PlanKind の rawValue）。既存のメニューはランとして扱う
+    var kindRaw: String = PlanKind.run.rawValue
+
+    var kind: PlanKind { PlanKind(rawValue: kindRaw) ?? .run }
 
     init(plan: TrainingPlan, sortOrder: Int) {
         id = plan.id
         name = plan.name
+        kindRaw = plan.kind.rawValue
         self.sortOrder = sortOrder
         createdAt = plan.createdAt
         updatedAt = plan.updatedAt
@@ -33,6 +38,7 @@ final class StoredPlan {
         TrainingPlan(
             id: id,
             name: name,
+            kind: kind,
             items: (try? JSONDecoder().decode([PlanItem].self, from: itemsData)) ?? [],
             createdAt: createdAt,
             updatedAt: updatedAt
@@ -58,6 +64,8 @@ final class StoredRunSession {
     var endedAt: Date
     var planID: UUID?
     var planName: String?
+    /// 筋トレの記録か（既存の記録はランとして扱う）
+    var isStrength: Bool = false
     // 一覧表示や集計用に、よく使う値は属性として持っておく
     var totalDistanceMeters: Double
     var runTime: Double
@@ -71,6 +79,7 @@ final class StoredRunSession {
         endedAt = session.endedAt
         planID = session.planID
         planName = session.planName
+        isStrength = session.isStrength
         totalDistanceMeters = session.totalDistanceMeters
         runTime = session.runTime
         restTime = session.restTime
@@ -86,6 +95,7 @@ final class StoredRunSession {
             endedAt: endedAt,
             planID: planID,
             planName: planName,
+            isStrength: isStrength,
             segments: (try? JSONDecoder().decode([RunSegment].self, from: segmentsData)) ?? [],
             route: (try? JSONDecoder().decode([RoutePoint].self, from: routeData)) ?? []
         )
@@ -102,6 +112,23 @@ enum PlanSeeder {
         guard count == 0 else { return false }
         for (index, plan) in PlanTemplates.all.enumerated() {
             context.insert(StoredPlan(plan: plan, sortOrder: index))
+        }
+        try? context.save()
+        return true
+    }
+
+    /// 筋トレのテンプレートを入れる（ランのテンプレートだけが入っている既存の利用者向け）。
+    /// 筋トレのメニューが1つもないときだけ入れる。
+    @MainActor
+    @discardableResult
+    static func seedStrengthIfNeeded(in context: ModelContext) -> Bool {
+        let strength = PlanKind.strength.rawValue
+        let descriptor = FetchDescriptor<StoredPlan>(predicate: #Predicate { $0.kindRaw == strength })
+        let count = (try? context.fetchCount(descriptor)) ?? 0
+        guard count == 0 else { return false }
+        let start = ((try? context.fetch(FetchDescriptor<StoredPlan>()))?.map(\.sortOrder).max() ?? -1) + 1
+        for (offset, plan) in PlanTemplates.strength.enumerated() {
+            context.insert(StoredPlan(plan: plan, sortOrder: start + offset))
         }
         try? context.save()
         return true

@@ -43,8 +43,13 @@ struct PlanEditorView: View {
                 }
 
                 Section {
-                    Button("ステップを追加", systemImage: "plus.circle", action: addStep)
-                    Button("繰り返しブロックを追加", systemImage: "repeat", action: addRepeatBlock)
+                    if draft.kind == .strength {
+                        Button("種目を追加（3セット）", systemImage: "dumbbell", action: addExerciseSets)
+                        Button("レストを追加", systemImage: "pause.circle", action: addRest)
+                    } else {
+                        Button("ステップを追加", systemImage: "plus.circle", action: addStep)
+                        Button("繰り返しブロックを追加", systemImage: "repeat", action: addRepeatBlock)
+                    }
                 }
             }
             .listStyle(.insetGrouped)
@@ -70,7 +75,7 @@ struct PlanEditorView: View {
             }
             .sheet(item: $editingStep) { target in
                 if let step = draft.step(id: target.id) {
-                    StepEditorView(step: step) { draft.updateStep($0) }
+                    StepEditorView(step: step, planKind: draft.kind) { draft.updateStep($0) }
                 }
             }
         }
@@ -93,11 +98,14 @@ struct PlanEditorView: View {
         case .repeatBlock(let block):
             RepeatBlockRow(
                 block: block,
+                countLabel: draft.kind == .strength ? "\(block.count)セット" : "繰り返し ×\(block.count)",
                 onChangeCount: { draft.setRepeatCount($0, forBlock: block.id) },
                 onEditStep: { editingStep = EditingStep(id: $0) },
                 onDeleteStep: { draft.removeStep(id: $0, fromBlock: block.id) },
                 onAddStep: {
-                    let step = PlanStep(kind: .rest, end: .time(seconds: 60), restStyle: .jog)
+                    let step = draft.kind == .strength
+                        ? PlanStep(kind: .rest, end: .time(seconds: 60))
+                        : PlanStep(kind: .rest, end: .time(seconds: 60), restStyle: .jog)
                     draft.appendStep(step, toBlock: block.id)
                     editingStep = EditingStep(id: step.id)
                 }
@@ -111,6 +119,23 @@ struct PlanEditorView: View {
         editingStep = EditingStep(id: step.id)
     }
 
+    /// 筋トレ：種目と、セット間のレストを3セット分
+    private func addExerciseSets() {
+        let exercise = PlanStep.exercise("", reps: 10)
+        draft.items.append(.repeatBlock(RepeatBlock(count: 3, steps: [
+            exercise,
+            PlanStep(kind: .rest, end: .time(seconds: 90)),
+        ])))
+        editingStep = EditingStep(id: exercise.id)
+    }
+
+    /// 筋トレ：種目と種目のあいだのレスト
+    private func addRest() {
+        let rest = PlanStep(kind: .rest, end: .time(seconds: 120))
+        draft.items.append(.step(rest))
+        editingStep = EditingStep(id: rest.id)
+    }
+
     private func addRepeatBlock() {
         draft.items.append(.repeatBlock(RepeatBlock(count: 5, steps: [
             PlanStep(kind: .run, end: .distance(meters: 1000)),
@@ -122,6 +147,8 @@ struct PlanEditorView: View {
 /// 繰り返しブロックの行。回数の変更、中のステップの編集・追加・削除ができる。
 private struct RepeatBlockRow: View {
     let block: RepeatBlock
+    /// 例：「繰り返し ×5」「3セット」
+    let countLabel: String
     let onChangeCount: (Int) -> Void
     let onEditStep: (UUID) -> Void
     let onDeleteStep: (UUID) -> Void
@@ -133,7 +160,7 @@ private struct RepeatBlockRow: View {
                 onIncrement: { onChangeCount(min(block.count + 1, 50)) },
                 onDecrement: { onChangeCount(max(block.count - 1, 1)) }
             ) {
-                Label("繰り返し ×\(block.count)", systemImage: "repeat")
+                Label(countLabel, systemImage: "repeat")
                     .font(.headline)
             }
 
@@ -146,7 +173,7 @@ private struct RepeatBlockRow: View {
                     }
                     .buttonStyle(.borderless)
                     Spacer()
-                    Button("\(step.kind.displayName)を削除", systemImage: "minus.circle.fill", role: .destructive) {
+                    Button("\(step.displayName)を削除", systemImage: "minus.circle.fill", role: .destructive) {
                         onDeleteStep(step.id)
                     }
                     .labelStyle(.iconOnly)

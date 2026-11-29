@@ -12,16 +12,24 @@ struct HistoryView: View {
             List {
                 ForEach(sessions) { session in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(session.planName ?? "フリーラン")
-                            .font(.headline)
+                        Label(
+                            session.planName ?? "フリーラン",
+                            systemImage: session.isStrength ? "dumbbell" : "figure.run"
+                        )
+                        .font(.headline)
                         Text(session.startedAt.formatted(
                             .dateTime.month().day().weekday().hour().minute()
                         ))
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
                         HStack(spacing: 12) {
-                            Text(Format.distance(session.totalDistanceMeters))
-                            Text(Format.clock(session.runTime))
+                            if session.isStrength {
+                                Text(Format.clock(session.endedAt.timeIntervalSince(session.startedAt)))
+                                Text("\(session.session.completedSetCount)セット")
+                            } else {
+                                Text(Format.distance(session.totalDistanceMeters))
+                                Text(Format.clock(session.runTime))
+                            }
                             Text("レスト \(Format.clock(session.restTime))")
                                 .foregroundStyle(Theme.textSecondary)
                         }

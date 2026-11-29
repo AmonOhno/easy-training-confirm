@@ -1,14 +1,40 @@
 import Foundation
 
+// MARK: - メニューの種類
+
+/// メニューの種類（ランニングか筋トレか）。
+enum PlanKind: String, Codable, CaseIterable, Identifiable, Sendable {
+    case run
+    case strength
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .run: return "ラン"
+        case .strength: return "筋トレ"
+        }
+    }
+
+    /// このメニューで使えるステップの種類
+    var stepKinds: [StepKind] {
+        switch self {
+        case .run: return [.warmup, .run, .rest, .cooldown]
+        case .strength: return [.exercise, .rest]
+        }
+    }
+}
+
 // MARK: - ステップの種類
 
 /// メニューを構成する1ステップの種類。
-/// 筋トレ対応時に `strengthSet` などを追加する想定。
 enum StepKind: String, Codable, CaseIterable, Identifiable {
     case warmup
     case run
     case rest
     case cooldown
+    /// 筋トレの種目の1セット
+    case exercise
 
     var id: String { rawValue }
 
@@ -18,6 +44,7 @@ enum StepKind: String, Codable, CaseIterable, Identifiable {
         case .run: return "走る"
         case .rest: return "レスト"
         case .cooldown: return "クールダウン"
+        case .exercise: return "種目"
         }
     }
 
@@ -27,6 +54,7 @@ enum StepKind: String, Codable, CaseIterable, Identifiable {
         case .run: return "hare"
         case .rest: return "pause.circle"
         case .cooldown: return "tortoise"
+        case .exercise: return "dumbbell"
         }
     }
 }
@@ -109,23 +137,66 @@ struct PlanStep: Identifiable, Codable, Equatable {
     var paceTarget: PaceTarget?
     /// レストステップの過ごし方（レスト以外では nil）
     var restStyle: RestStyle?
+    /// 筋トレの種目名（例：ベンチプレス）
+    var exerciseName: String?
+    /// 筋トレの回数（回数で行う種目。時間で行う種目では nil）
+    var reps: Int?
+    /// 筋トレの重量（kg）。nil または 0 は自重
+    var weightKg: Double?
 
     init(
         id: UUID = UUID(),
         kind: StepKind,
         end: StepEnd,
         paceTarget: PaceTarget? = nil,
-        restStyle: RestStyle? = nil
+        restStyle: RestStyle? = nil,
+        exerciseName: String? = nil,
+        reps: Int? = nil,
+        weightKg: Double? = nil
     ) {
         self.id = id
         self.kind = kind
         self.end = end
         self.paceTarget = paceTarget
         self.restStyle = restStyle
+        self.exerciseName = exerciseName
+        self.reps = reps
+        self.weightKg = weightKg
     }
 
-    /// 一覧表示用の説明文（例：「1 km · 4'20"–4'40"/km」）
+    /// 筋トレの種目を作る。回数を指定すると「終わったらボタンで次へ」、時間を指定すると時間で次へ。
+    static func exercise(_ name: String, reps: Int? = nil, seconds: TimeInterval? = nil, weightKg: Double? = nil) -> PlanStep {
+        PlanStep(
+            kind: .exercise,
+            end: seconds.map { .time(seconds: $0) } ?? .manual,
+            exerciseName: name,
+            reps: seconds == nil ? reps : nil,
+            weightKg: weightKg
+        )
+    }
+
+    /// 種目の表示名（種目名が空なら「種目」）
+    var displayName: String {
+        if kind == .exercise, let name = exerciseName?.trimmingCharacters(in: .whitespaces), !name.isEmpty {
+            return name
+        }
+        return kind.displayName
+    }
+
+    /// 重量の表示（例：60kg、自重）
+    var weightText: String {
+        guard let weightKg, weightKg > 0 else { return "自重" }
+        return weightKg == weightKg.rounded() ? "\(Int(weightKg))kg" : String(format: "%.1fkg", weightKg)
+    }
+
+    /// 一覧表示用の説明文（例：「1 km · 4'20"–4'40"/km」「60kg × 10回」）
     var detailText: String {
+        if kind == .exercise {
+            switch end {
+            case .time(let seconds): return "\(weightText) · \(Format.compactDuration(seconds))"
+            default: return "\(weightText) × \(reps ?? 0)回"
+            }
+        }
         var parts: [String] = []
         switch end {
         case .distance(let meters): parts.append(Format.compactDistance(meters))
@@ -187,6 +258,7 @@ struct ScheduledStep: Identifiable, Equatable {
 struct TrainingPlan: Identifiable, Codable, Equatable {
     var id: UUID
     var name: String
+    var kind: PlanKind
     var items: [PlanItem]
     var createdAt: Date
     var updatedAt: Date
@@ -194,12 +266,14 @@ struct TrainingPlan: Identifiable, Codable, Equatable {
     init(
         id: UUID = UUID(),
         name: String,
+        kind: PlanKind = .run,
         items: [PlanItem],
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
         self.id = id
         self.name = name
+        self.kind = kind
         self.items = items
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -246,6 +320,11 @@ struct TrainingPlan: Identifiable, Codable, Equatable {
 
     /// 一覧表示用の要約。
     var summaryText: String {
+        if kind == .strength {
+            let sets = flattenedSteps().filter { $0.step.kind == .exercise }
+            let exercises = Set(sets.map { $0.step.displayName }).count
+            return "\(exercises)種目 · \(sets.count)セット"
+        }
         var parts = ["\(flattenedSteps().count)ステップ"]
         if plannedDistanceMeters > 0 { parts.append("距離 \(Format.compactDistance(plannedDistanceMeters))") }
         if plannedTimeSeconds > 0 { parts.append("時間 \(Format.compactDuration(plannedTimeSeconds))") }
