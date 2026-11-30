@@ -167,8 +167,8 @@ final class RunTracker {
         apply(recorder.resume(at: .now))
     }
 
-    func finish() {
-        apply(recorder.finish(at: .now))
+    func finish(at date: Date = .now) {
+        apply(recorder.finish(at: date))
         stopUpdates()
     }
 
@@ -337,18 +337,20 @@ final class RunTracker {
         return .init(elapsedSeconds: progress.seconds, distanceMeters: progress.meters)
     }
 
-    /// 位置の更新・1秒ごとに呼び、ステップの終わりや残りの案内を判定する。
+    /// 位置の更新・0.25秒ごとに呼び、ステップの終わりや残りの案内を判定する。
     private func advanceGuide(at date: Date) {
         // 一時停止中（自動・手動）はステップの時間が止まっているので判定しない
         guard var engine = guide, recorder.state == .running, let current = engine.currentStep else { return }
         let snapshot = recorder.snapshot(at: date)
-        let events = engine.update(
-            progress: stepProgress(of: current, at: date),
-            currentPace: snapshot.currentPace,
-            at: date
-        )
+        let progress = stepProgress(of: current, at: date)
+        let events = engine.update(progress: progress, currentPace: snapshot.currentPace, at: date)
         guide = engine
-        applyGuide(events, at: date)
+        // 時間のステップが終わったときは、判定した時刻ではなく本来の終わりの時刻で区切る
+        // （判定の遅れが積み重なって、合計時間がずれないようにする）
+        let boundary = events.contains(.stepCompleted(index: current.index))
+            ? GuidedSessionEngine.completionTime(of: current, progress: progress, detectedAt: date)
+            : date
+        applyGuide(events, at: boundary)
     }
 
     private func applyGuide(_ events: [GuidedSessionEngine.Event], at date: Date) {
@@ -366,7 +368,7 @@ final class RunTracker {
                 recorder.restDetectionEnabled = !isStrength && scheduled.step.kind != .rest
                 recorder.switchStep(to: Self.context(for: scheduled), at: date)
             case .planCompleted:
-                finish()
+                finish(at: date)
             default:
                 break
             }
@@ -411,7 +413,8 @@ final class RunTracker {
         tickTask?.cancel()
         tickTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
+                // 0.25秒ごとに見回り、ステップの終わり・カウントダウンの遅れを小さくする
+                try? await Task.sleep(for: .milliseconds(250))
                 guard let self else { return }
                 let now = Date.now
                 self.apply(self.recorder.tick(at: now))

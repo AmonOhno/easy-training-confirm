@@ -159,7 +159,8 @@ struct RunRecorder: Sendable {
                 // 最後の一時停止・自動検知のレストは記録に含めない（メニューの予定のレストは含める）
                 endedAt = current.startedAt
             } else {
-                current.endedAt = max(current.endedAt, time)
+                // 終了時刻で区切る（ステップの本来の終わりにさかのぼって終了することがある）
+                current.endedAt = max(current.startedAt, time)
                 segments.append(current)
             }
         }
