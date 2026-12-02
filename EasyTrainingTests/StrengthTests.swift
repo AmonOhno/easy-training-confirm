@@ -191,3 +191,81 @@ struct TimingTests {
         #expect(session.stepResults.map { $0.duration.rounded() } == durations)
     }
 }
+
+@Suite("アプリが止まっていたあとの追いつき")
+struct CatchUpTests {
+    private func context(_ step: ScheduledStep) -> RunRecorder.SegmentContext {
+        .init(type: step.step.kind == .rest ? .rest : .run, origin: .planned, stepIndex: step.index, plannedEnd: step.step.end)
+    }
+
+    private func start(_ plan: TrainingPlan) -> (GuidedSessionEngine, RunRecorder) {
+        var engine = GuidedSessionEngine(plan: plan)
+        var recorder = RunRecorder(settings: .init(distanceAnnouncementMeters: 0, timeAnnouncementSeconds: 0))
+        recorder.restDetectionEnabled = false
+        _ = recorder.start(at: at(0), context: context(engine.steps[0]))
+        _ = engine.start()
+        return (engine, recorder)
+    }
+
+    @Test("止まっていたあいだに終わったステップを、すべて本来の時刻で区切って終了する")
+    func finishesAllOverdueSteps() {
+        let durations: [TimeInterval] = [100, 40, 90, 40, 90]
+        let plan = TrainingPlan(name: "時間", kind: .strength, items: durations.enumerated().map { index, seconds in
+            .step(index.isMultiple(of: 2)
+                  ? .exercise("種目\(index)", seconds: seconds)
+                  : PlanStep(kind: .rest, end: .time(seconds: seconds)))
+        })
+        var (engine, recorder) = start(plan)
+
+        // 0〜500秒のあいだアプリが止まっていて、500秒の時点で戻ってきた
+        let events = GuidedProgression.advance(
+            engine: &engine, recorder: &recorder, to: at(500), currentPace: nil,
+            context: context, detectsRest: { _ in false }
+        )
+
+        #expect(engine.isFinished)
+        let completed = events.compactMap { item -> Date? in
+            if case .stepCompleted = item.event { return item.time } else { return nil }
+        }
+        #expect(completed == [at(100), at(140), at(230), at(270), at(360)])
+        #expect(events.last == .init(event: .planCompleted, time: at(360)))
+
+        guard case .finished(let session) = recorder.finish(at: at(360)).first else {
+            Issue.record("終了しませんでした")
+            return
+        }
+        #expect(session.elapsedTime == 360)
+        #expect(session.stepResults.map(\.duration) == durations)
+    }
+
+    @Test("回数の種目まで追いついたら止まり、そのあとの時間は種目の時間になる")
+    func stopsAtManualStep() {
+        let plan = TrainingPlan(name: "混在", kind: .strength, items: [
+            .step(PlanStep(kind: .rest, end: .time(seconds: 60))),
+            .step(.exercise("スクワット", reps: 15)),
+            .step(PlanStep(kind: .rest, end: .time(seconds: 60))),
+        ])
+        var (engine, recorder) = start(plan)
+
+        let events = GuidedProgression.advance(
+            engine: &engine, recorder: &recorder, to: at(300), currentPace: nil,
+            context: context, detectsRest: { _ in false }
+        )
+
+        #expect(events.map(\.time) == [at(60), at(60)])
+        #expect(engine.currentIndex == 1)
+        #expect(recorder.progress(ofStep: 0, at: at(300)).seconds == 60)
+        #expect(recorder.progress(ofStep: 1, at: at(300)).seconds == 240)
+    }
+
+    @Test("終わっていなければ何もしない")
+    func nothingOverdue() {
+        var (engine, recorder) = start(PlanTemplates.upperBody)
+        let events = GuidedProgression.advance(
+            engine: &engine, recorder: &recorder, to: at(30), currentPace: nil,
+            context: context, detectsRest: { _ in false }
+        )
+        #expect(events.isEmpty)
+        #expect(engine.currentIndex == 0)
+    }
+}

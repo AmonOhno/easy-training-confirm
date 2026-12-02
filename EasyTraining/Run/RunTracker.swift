@@ -170,6 +170,7 @@ final class RunTracker {
     func finish(at date: Date = .now) {
         apply(recorder.finish(at: date))
         stopUpdates()
+        updateAudioRouting()
     }
 
     /// メニューランで今のステップを終えて次へ進む（画面の「次へ」、イヤホンの2回押し）。
@@ -204,6 +205,10 @@ final class RunTracker {
     func scenePhaseChanged(_ phase: ScenePhase) {
         isInForeground = phase != .background
         updateAudioRouting()
+        if phase == .active {
+            // 止まっていたあいだに終わったステップがあれば、すぐに追いつく
+            advanceGuide(at: .now)
+        }
     }
 
     // MARK: イヤホン操作
@@ -273,6 +278,10 @@ final class RunTracker {
     private func syncAudioState() {
         isEarphoneControlActive = remote.isActive
         announcer.usesExclusiveSession = remote.isActive
+        // 筋トレは GPS を使わないため、ほかのアプリを開くとアプリが止まり、時間の計測と案内が止まってしまう。
+        // 筋トレ中は、ほかのアプリの音と混ぜて無音を流し、背面でも動き続けるようにする
+        let isMeasuring = recorder.state == .running || recorder.state == .autoResting || recorder.state == .paused
+        announcer.keepsAppAlive = isStrength && isMeasuring
         updateNowPlaying()
     }
 
@@ -337,31 +346,73 @@ final class RunTracker {
         return .init(elapsedSeconds: progress.seconds, distanceMeters: progress.meters)
     }
 
-    /// 位置の更新・0.25秒ごとに呼び、ステップの終わりや残りの案内を判定する。
+    /// 古くなった案内は読み上げない（アプリが止まっていたあいだに終わったステップなど）
+    private static let staleAnnouncementInterval: TimeInterval = 2
+
+    /// 位置の更新・0.25秒ごと・アプリに戻ったときに呼び、ステップの終わりや残りの案内を判定する。
+    ///
+    /// 時間のステップが終わったときは、判定した時刻ではなく本来の終わりの時刻で区切る。
+    /// アプリが止まっていたあいだに複数のステップが終わっていても、すべて本来の時刻で区切って追いつく。
     private func advanceGuide(at date: Date) {
         // 一時停止中（自動・手動）はステップの時間が止まっているので判定しない
-        guard var engine = guide, recorder.state == .running, let current = engine.currentStep else { return }
-        let snapshot = recorder.snapshot(at: date)
-        let progress = stepProgress(of: current, at: date)
-        let events = engine.update(progress: progress, currentPace: snapshot.currentPace, at: date)
+        guard var engine = guide, recorder.state == .running else { return }
+        var updatedRecorder = recorder
+        let strength = isStrength
+        let timed = GuidedProgression.advance(
+            engine: &engine,
+            recorder: &updatedRecorder,
+            to: date,
+            currentPace: recorder.snapshot(at: date).currentPace,
+            context: Self.context(for:),
+            detectsRest: { !strength && $0.step.kind != .rest }
+        )
+        recorder = updatedRecorder
         guide = engine
-        // 時間のステップが終わったときは、判定した時刻ではなく本来の終わりの時刻で区切る
-        // （判定の遅れが積み重なって、合計時間がずれないようにする）
-        let boundary = events.contains(.stepCompleted(index: current.index))
-            ? GuidedSessionEngine.completionTime(of: current, progress: progress, detectedAt: date)
-            : date
-        applyGuide(events, at: boundary)
+        guard !timed.isEmpty else { return }
+
+        let currentStep = engine.currentStep
+        var skippedAnnouncement = false
+        var announcedCurrentStep = false
+        for item in timed {
+            let isStale = date.timeIntervalSince(item.time) > Self.staleAnnouncementInterval
+            if isStale {
+                if case .stepStarted = item.event { skippedAnnouncement = true }
+            } else {
+                speak(item.event)
+                if let currentStep, isStartEvent(item.event, of: currentStep) { announcedCurrentStep = true }
+            }
+            if case .planCompleted = item.event {
+                finish(at: item.time)
+                return
+            }
+        }
+        // 止まっていたあいだにステップが進んでいたら、途中のステップは読み上げず、今のステップだけを案内する
+        if skippedAnnouncement, !announcedCurrentStep, let currentStep {
+            speak(.stepStarted(currentStep, previousKind: nil))
+        }
     }
 
+    private func isStartEvent(_ event: GuidedSessionEngine.Event, of step: ScheduledStep) -> Bool {
+        if case .stepStarted(let started, _) = event { return started.index == step.index }
+        return false
+    }
+
+    /// メニューのイベントを読み上げる。
+    private func speak(_ event: GuidedSessionEngine.Event) {
+        if isStrength, case .stepStarted(let scheduled, let previousKind) = event {
+            // 筋トレでは、レストの案内で次の種目も伝える
+            let steps = guide?.steps ?? []
+            let next = steps.indices.contains(scheduled.index + 1) ? steps[scheduled.index + 1] : nil
+            announcer.speak(SpeechText.strengthStep(scheduled, next: next, previousKind: previousKind))
+        } else if let text = SpeechText.text(for: event) {
+            announcer.speak(text)
+        }
+    }
+
+    /// 開始・「次へ」のときのイベントを処理する（区間の切り替えと読み上げ）。
     private func applyGuide(_ events: [GuidedSessionEngine.Event], at date: Date) {
         for event in events {
-            if isStrength, case .stepStarted(let scheduled, let previousKind) = event {
-                // 筋トレでは、レストの案内で次の種目も伝える
-                let next = guide?.nextStep
-                announcer.speak(SpeechText.strengthStep(scheduled, next: next, previousKind: previousKind))
-            } else if let text = SpeechText.text(for: event) {
-                announcer.speak(text)
-            }
+            speak(event)
             switch event {
             case .stepStarted(let scheduled, _):
                 // 予定のレストでは、立ち止まっていても自動の一時停止にしない（筋トレでは常に検知しない）
