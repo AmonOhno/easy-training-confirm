@@ -60,9 +60,7 @@ final class RemoteCommandController {
         AVAudioSession.sharedInstance().isOtherAudioPlaying
     }
 
-    private let engine = AVAudioEngine()
-    private let player = AVAudioPlayerNode()
-    private var silentBuffer: AVAudioPCMBuffer?
+    private let silence = SilentAudioPlayer()
     private var registeredTargets: [(command: MPRemoteCommand, token: Any)] = []
     private var interruptionObserver: (any NSObjectProtocol)?
     private var debouncer = RemoteCommandDebouncer()
@@ -106,8 +104,7 @@ final class RemoteCommandController {
 
     private func stopControlling() {
         isActive = false
-        player.stop()
-        engine.stop()
+        silence.stop()
         unregisterCommands()
         if let interruptionObserver {
             NotificationCenter.default.removeObserver(interruptionObserver)
@@ -119,27 +116,7 @@ final class RemoteCommandController {
     // MARK: 無音オーディオ
 
     private func startSilentAudio() throws {
-        if silentBuffer == nil {
-            guard let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1),
-                  let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 44_100) else {
-                throw CocoaError(.featureUnsupported)
-            }
-            buffer.frameLength = buffer.frameCapacity
-            if let channels = buffer.floatChannelData {
-                for channel in 0..<Int(format.channelCount) {
-                    channels[channel].update(repeating: 0, count: Int(buffer.frameLength))
-                }
-            }
-            engine.attach(player)
-            engine.connect(player, to: engine.mainMixerNode, format: format)
-            silentBuffer = buffer
-        }
-        guard let silentBuffer else { return }
-        if !engine.isRunning {
-            try engine.start()
-        }
-        player.scheduleBuffer(silentBuffer, at: nil, options: .loops)
-        player.play()
+        try silence.start()
     }
 
     /// ほかのアプリ（音楽・電話など）に割り込まれたら、イヤホン操作を手放してそちらに譲る。
