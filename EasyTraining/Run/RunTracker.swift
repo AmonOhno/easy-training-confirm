@@ -1,4 +1,5 @@
 import CoreLocation
+import os
 import Foundation
 import SwiftUI
 
@@ -75,6 +76,7 @@ final class RunTracker {
     }
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let logger = Logger(subsystem: "EasyTraining", category: "Run")
     @ObservationIgnored private let announcer = VoiceAnnouncer()
     @ObservationIgnored private let remote = RemoteCommandController()
     @ObservationIgnored private var locationTask: Task<Void, Never>?
@@ -204,6 +206,7 @@ final class RunTracker {
     /// アプリが前面・背面に移ったときに呼ぶ。
     func scenePhaseChanged(_ phase: ScenePhase) {
         isInForeground = phase != .background
+        announcer.isAppInForeground = phase != .background
         updateAudioRouting()
         if phase == .active {
             // 止まっていたあいだに終わったステップがあれば、すぐに追いつく
@@ -374,6 +377,11 @@ final class RunTracker {
         var skippedAnnouncement = false
         var announcedCurrentStep = false
         for item in timed {
+            if case .stepCompleted(let index) = item.event {
+                // タイマーが遅れていないかを確かめるためのログ（本来の終わりの時刻と、判定した時刻の差）
+                let lag = date.timeIntervalSince(item.time)
+                logger.debug("ステップ\(index + 1)終了：本来の時刻で区切り（判定の遅れ \(lag, format: .fixed(precision: 2))秒）")
+            }
             let isStale = date.timeIntervalSince(item.time) > Self.staleAnnouncementInterval
             if isStale {
                 if case .stepStarted = item.event { skippedAnnouncement = true }
@@ -403,9 +411,15 @@ final class RunTracker {
             // 筋トレでは、レストの案内で次の種目も伝える
             let steps = guide?.steps ?? []
             let next = steps.indices.contains(scheduled.index + 1) ? steps[scheduled.index + 1] : nil
-            announcer.speak(SpeechText.strengthStep(scheduled, next: next, previousKind: previousKind))
+            announcer.speak(
+                SpeechText.strengthStep(scheduled, next: next, previousKind: previousKind),
+                interrupting: true
+            )
         } else if let text = SpeechText.text(for: event) {
-            announcer.speak(text)
+            // ステップ開始の案内は、まだ流れていない古い案内（カウントダウンなど）を打ち切ってすぐに流す
+            var interrupting = false
+            if case .stepStarted = event { interrupting = true }
+            announcer.speak(text, interrupting: interrupting)
         }
     }
 
