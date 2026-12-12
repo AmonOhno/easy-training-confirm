@@ -42,11 +42,24 @@ struct GuidedStepCard: View {
             }
 
             if let target = status.step.step.paceTarget {
-                HStack {
-                    Text("目標 \(Format.paceRange(target))")
-                    Spacer()
-                    Text("現在 \(currentPace.map { "\(Format.pace($0))/km" } ?? "--")\(paceJudgementSuffix(target))")
-                        .foregroundStyle(paceColor(target))
+                VStack(spacing: 6) {
+                    HStack {
+                        Text("目標 \(Format.paceRange(target))")
+                        Spacer()
+                        Text("現在 \(currentPace.map { "\(Format.pace($0))/km" } ?? "--")")
+                            .foregroundStyle(Theme.textSecondary)
+                    }
+                    if let projection = status.projection, let text = projectionText(projection) {
+                        HStack {
+                            Text(text)
+                            Spacer()
+                            if projection.isBehind {
+                                // 色だけに頼らず、言葉でも伝える
+                                Label("遅れ気味", systemImage: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(Theme.accent)
+                            }
+                        }
+                    }
                 }
                 .font(.subheadline)
                 .monospacedDigit()
@@ -107,28 +120,31 @@ struct GuidedStepCard: View {
         return status.remainingMeters != nil || status.remainingSeconds != nil ? "残り" : "経過（次へ進むまで）"
     }
 
-    /// 目標の範囲内ならアクセント色。色だけに頼らないよう、読み上げでは言葉でも伝える
-    private func paceColor(_ target: PaceTarget) -> Color {
-        guard let currentPace, !target.contains(currentPace) else { return Theme.textPrimary }
-        return Theme.accent
-    }
-
-    private func paceJudgementSuffix(_ target: PaceTarget) -> String {
-        guard let currentPace, !target.contains(currentPace) else { return "" }
-        return currentPace < target.fastestSecondsPerKm ? "（速い）" : "（遅い）"
+    /// 予想と目標（例：「予想 40:35 ／ 目標 40:00」「予想 8.20 km ／ 目標 8.50 km」）
+    private func projectionText(_ projection: GuidedSessionEngine.Projection) -> String? {
+        if let target = projection.targetSeconds {
+            let projected = projection.projectedSeconds.map { Format.clock($0) } ?? "--"
+            return "予想 \(projected) ／ 目標 \(Format.clock(target))"
+        }
+        if let target = projection.targetMeters {
+            let projected = projection.projectedMeters.map { Format.distance($0) } ?? "--"
+            return "予想 \(projected) ／ 目標 \(Format.distance(target))"
+        }
+        return nil
     }
 
     private func paceAccessibilityLabel(_ target: PaceTarget) -> String {
-        let goal = "目標ペース \(SpeechText.pace(target.fastestSecondsPerKm))から\(SpeechText.pace(target.slowestSecondsPerKm))"
-        guard let currentPace else { return goal }
-        let judgement: String
-        if target.contains(currentPace) {
-            judgement = "目標の範囲内"
-        } else if currentPace < target.fastestSecondsPerKm {
-            judgement = "速すぎ"
+        var text = "目標ペース \(SpeechText.pace(target.fastestSecondsPerKm))から\(SpeechText.pace(target.slowestSecondsPerKm))"
+        if let currentPace { text += "、現在 \(SpeechText.pace(currentPace))" }
+        guard let projection = status.projection else { return text }
+        if let target = projection.targetSeconds, let projected = projection.projectedSeconds {
+            text += "、予想タイム \(SpeechText.duration(projected))、目標タイム \(SpeechText.duration(target))"
+        } else if let target = projection.targetMeters, let projected = projection.projectedMeters {
+            text += "、予想距離 \(SpeechText.distance(projected))、目標距離 \(SpeechText.distance(target))"
         } else {
-            judgement = "遅すぎ"
+            return text
         }
-        return "\(goal)、現在 \(SpeechText.pace(currentPace))、\(judgement)"
+        text += projection.isBehind ? "、遅れ気味" : "、目標どおり"
+        return text
     }
 }

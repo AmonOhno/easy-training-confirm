@@ -51,9 +51,9 @@ enum SpeechText {
             return "残り\(duration(TimeInterval(seconds)))。"
         case .countdown(let count):
             return "\(count)"
-        case .pace(let feedback, let currentPace):
-            let label = feedback == .tooFast ? "ペースが速いです" : "ペースが遅いです"
-            return "\(label)。現在 \(pace(currentPace))。"
+        case .behindTarget(let requiredPace):
+            guard let requiredPace else { return "このままでは、目標には届きません。" }
+            return "このままでは、目標に届きません。残りは、\(pace(requiredPace))で走りましょう。"
         case .stepCompleted:
             return nil
         case .planCompleted:

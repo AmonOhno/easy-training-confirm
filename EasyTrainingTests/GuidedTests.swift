@@ -45,21 +45,6 @@ struct GuidedSessionEngineTests {
         ])
     }
 
-    @Test("目標ペースから外れたら知らせる（走り出し20秒は除き、30秒おき）")
-    func paceAlerts() {
-        var engine = GuidedSessionEngine(plan: plan)
-        _ = engine.start()
-        _ = engine.skip()
-
-        // 目標 4'20"〜4'40"（260〜280秒/km）に対して 4'00"（240秒/km）
-        #expect(engine.update(progress: progress(10, 40), currentPace: 240, at: at(10)).isEmpty)
-        #expect(engine.update(progress: progress(30, 120), currentPace: 240, at: at(30)) == [.pace(.tooFast, currentPace: 240)])
-        #expect(engine.update(progress: progress(40, 160), currentPace: 240, at: at(40)).isEmpty)
-        #expect(engine.update(progress: progress(61, 250), currentPace: 300, at: at(61)) == [.pace(.tooSlow, currentPace: 300)])
-        // 範囲内なら知らせない
-        #expect(engine.update(progress: progress(100, 400), currentPace: 270, at: at(100)).isEmpty)
-    }
-
     @Test("レストの終わりに 3、2、1 と数える")
     func restCountdown() {
         var engine = GuidedSessionEngine(plan: plan)
@@ -198,8 +183,94 @@ struct GuidedSpeechTests {
         #expect(SpeechText.text(for: .distanceRemaining(meters: 200)) == "残り200メートル。")
         #expect(SpeechText.text(for: .timeRemaining(seconds: 10)) == "残り10秒。")
         #expect(SpeechText.text(for: .countdown(3)) == "3")
-        #expect(SpeechText.text(for: .pace(.tooSlow, currentPace: 300)) == "ペースが遅いです。現在 キロ5分。")
+        #expect(SpeechText.text(for: .behindTarget(requiredPace: 310))
+                == "このままでは、目標に届きません。残りは、キロ5分10秒で走りましょう。")
+        #expect(SpeechText.text(for: .behindTarget(requiredPace: nil)) == "このままでは、目標には届きません。")
         #expect(SpeechText.text(for: .stepCompleted(index: 0)) == nil)
         #expect(SpeechText.text(for: .planCompleted) == "メニュー完了です。")
+    }
+}
+
+@Suite("目標に届くかの見込み（ペース走）")
+struct TargetProjectionTests {
+    /// 8km ペース走（目標 5'00"〜5'15"/km → 目標タイム 8 × 315 = 2520 秒）
+    let tempo = PlanTemplates.tempoRun.flattenedSteps()[1]
+
+    private func engineAtTempoStep() -> GuidedSessionEngine {
+        var engine = GuidedSessionEngine(plan: PlanTemplates.tempoRun)
+        _ = engine.start()
+        _ = engine.skip()  // ウォームアップを飛ばす
+        return engine
+    }
+
+    @Test("距離のステップ：予想タイムが目標タイムを超えるか")
+    func distanceProjection() {
+        let behind = GuidedSessionEngine.projection(for: tempo.step, progress: progress(600, 1900), recentPace: 330)
+        #expect(behind?.targetSeconds == 2520)
+        #expect(behind?.projectedSeconds == 600 + 6.1 * 330)
+        #expect(behind?.isBehind == true)
+        #expect(abs((behind?.requiredPace ?? 0) - (2520 - 600) / 6.1) < 0.001)
+
+        let onTrack = GuidedSessionEngine.projection(for: tempo.step, progress: progress(600, 1900), recentPace: 310)
+        #expect(onTrack?.isBehind == false)
+    }
+
+    @Test("時間のステップ：予想距離が目標距離に届くか")
+    func timeProjection() {
+        // LSD 60分（遅いほう 7'30"/km → 目標距離 8 km）
+        let lsd = PlanTemplates.lsd.flattenedSteps()[0]
+        let behind = GuidedSessionEngine.projection(for: lsd.step, progress: progress(1800, 3800), recentPace: 480)
+        #expect(behind?.targetMeters == 8000)
+        #expect(behind?.projectedMeters == 3800 + 1800.0 / 480 * 1000)
+        #expect(behind?.isBehind == true)
+        #expect(abs((behind?.requiredPace ?? 0) - 1800 / 4.2) < 0.001)
+    }
+
+    @Test("走り出しの遅れでは知らせない")
+    func slowStartIsNotReported() {
+        var engine = engineAtTempoStep()
+        // 最初の数十秒は遅い（スタートの遅れ）
+        #expect(engine.update(progress: progress(10, 20), currentPace: 500, at: at(10)).isEmpty)
+        #expect(engine.update(progress: progress(30, 80), currentPace: 400, at: at(30)).isEmpty)
+        // そのあと目標どおりに走っていれば、平均が遅くても知らせない
+        #expect(engine.update(progress: progress(90, 300), currentPace: 300, at: at(90)).isEmpty)
+        #expect(engine.update(progress: progress(200, 670), currentPace: 300, at: at(200)).isEmpty)
+    }
+
+    @Test("一瞬ペースが落ちただけでは知らせない")
+    func shortSlowdownIsNotReported() {
+        var engine = engineAtTempoStep()
+        #expect(engine.update(progress: progress(100, 330), currentPace: 340, at: at(100)).isEmpty)
+        #expect(engine.update(progress: progress(110, 360), currentPace: 300, at: at(110)).isEmpty)
+        #expect(engine.update(progress: progress(120, 390), currentPace: 340, at: at(120)).isEmpty)
+        #expect(engine.update(progress: progress(135, 435), currentPace: 340, at: at(135)).isEmpty)
+    }
+
+    @Test("届かない見込みが20秒続いたら知らせ、そのあとは60秒おき")
+    func sustainedSlowdownIsReported() {
+        var engine = engineAtTempoStep()
+        #expect(engine.update(progress: progress(200, 650), currentPace: 340, at: at(200)).isEmpty)
+        #expect(engine.update(progress: progress(210, 680), currentPace: 340, at: at(210)).isEmpty)
+
+        let events = engine.update(progress: progress(220, 710), currentPace: 340, at: at(220))
+        guard case .behindTarget(let required)? = events.first else {
+            Issue.record("知らせがありません: \(events)")
+            return
+        }
+        #expect(abs((required ?? 0) - (2520 - 220) / 7.29) < 0.001)
+
+        #expect(engine.update(progress: progress(240, 770), currentPace: 340, at: at(240)).isEmpty)
+        #expect(engine.update(progress: progress(281, 890), currentPace: 340, at: at(281)).count == 1)
+    }
+
+    @Test("ゴール直前は知らせない")
+    func nearEndIsNotReported() {
+        var engine = engineAtTempoStep()
+        func hasTargetAlert(_ events: [GuidedSessionEngine.Event]) -> Bool {
+            events.contains { if case .behindTarget = $0 { return true } else { return false } }
+        }
+        // 「残り200メートル」は流れるが、目標の知らせは出さない
+        #expect(!hasTargetAlert(engine.update(progress: progress(2500, 7900), currentPace: 400, at: at(2500))))
+        #expect(!hasTargetAlert(engine.update(progress: progress(2530, 7920), currentPace: 400, at: at(2530))))
     }
 }

@@ -13,9 +13,23 @@ struct GuidedSessionEngine: Sendable {
         var distanceMeters: Double
     }
 
-    enum PaceFeedback: Equatable, Sendable {
-        case tooFast
-        case tooSlow
+    /// 目標（ペースの範囲の遅いほう）に届くかの見込み。
+    ///
+    /// 走り出しの遅れや、一瞬のペースの上下では判断しない。
+    /// 「今の走り方を続けたら、このステップを目標どおりに終えられるか」で判断する。
+    /// - 距離のステップ：ゴールまでの予想タイムが、目標タイム（距離 × 遅いほうのペース）を超えるか
+    /// - 時間のステップ：終わりまでの予想距離が、目標距離（時間 ÷ 遅いほうのペース）に届かないか
+    struct Projection: Equatable, Sendable {
+        /// 距離のステップの目標タイム・予想タイム（秒）
+        var targetSeconds: TimeInterval?
+        var projectedSeconds: TimeInterval?
+        /// 時間のステップの目標距離・予想距離（m）
+        var targetMeters: Double?
+        var projectedMeters: Double?
+        /// 残りをこのペースで走れば目標に届く（秒/km）。もう届かないときは nil
+        var requiredPace: Double?
+        /// 目標に届かない見込みか
+        var isBehind: Bool
     }
 
     enum Event: Equatable, Sendable {
@@ -27,8 +41,9 @@ struct GuidedSessionEngine: Sendable {
         case timeRemaining(seconds: Int)
         /// レストの終わりのカウントダウン（3、2、1）
         case countdown(Int)
-        /// 目標ペースから外れている
-        case pace(PaceFeedback, currentPace: Double)
+        /// このままでは目標（タイム・距離）に届かない見込み。
+        /// `requiredPace` は残りに必要なペース（もう届かないときは nil）
+        case behindTarget(requiredPace: Double?)
         case stepCompleted(index: Int)
         case planCompleted
     }
@@ -45,12 +60,17 @@ struct GuidedSessionEngine: Sendable {
         var remainingSeconds: TimeInterval?
         /// 0〜1。手動のステップでは nil
         var fraction: Double?
+        /// 目標ペースがあるステップの、目標に届くかの見込み
+        var projection: Projection?
     }
 
-    /// 目標ペースから外れたときに知らせる間隔（秒）
-    var paceAlertInterval: TimeInterval = 30
-    /// ステップ開始からこの秒数はペースを知らせない（走り出しはペースが安定しないため）
-    var paceGracePeriod: TimeInterval = 20
+    /// 目標に届かない見込みを、続けて知らせるときの間隔（秒）
+    var targetAlertInterval: TimeInterval = 60
+    /// ステップ開始からこの時間・距離までは判断しない（走り出しはペースが安定しないため）
+    var targetGraceSeconds: TimeInterval = 60
+    var targetGraceMeters: Double = 200
+    /// 届かない見込みがこの秒数続いたら知らせる（GPS の揺れで一瞬そう見えただけでは知らせない）
+    var targetConfirmSeconds: TimeInterval = 20
     /// 「残り200メートル」を知らせる距離
     static let distanceWarning: Double = 200
 
@@ -59,7 +79,8 @@ struct GuidedSessionEngine: Sendable {
     private(set) var currentIndex = 0
     private(set) var isFinished = false
     private var announced: Set<String> = []
-    private var lastPaceAlert: Date?
+    private var lastTargetAlert: Date?
+    private var behindSince: Date?
 
     init(plan: TrainingPlan) {
         planName = plan.name
@@ -113,10 +134,55 @@ struct GuidedSessionEngine: Sendable {
             break
         }
 
-        if let feedback = paceFeedback(for: current, progress: progress, currentPace: currentPace, at: now) {
+        if let feedback = targetFeedback(for: current, progress: progress, recentPace: currentPace, at: now) {
             events.append(feedback)
         }
         return events
+    }
+
+    /// 目標に届くかの見込みを計算する。目標ペースのない・手動のステップでは nil。
+    /// - Parameter recentPace: 直近のペース（秒/km）。なければ、このステップの平均ペースを使う
+    static func projection(for step: PlanStep, progress: Progress, recentPace: Double?) -> Projection? {
+        guard step.kind != .rest, let target = step.paceTarget else { return nil }
+        let averagePace = progress.distanceMeters >= 50
+            ? progress.elapsedSeconds / (progress.distanceMeters / 1000)
+            : nil
+        let pace = recentPace ?? averagePace
+
+        switch step.end {
+        case .distance(let meters):
+            let targetSeconds = meters / 1000 * target.slowestSecondsPerKm
+            let remainingMeters = max(0, meters - progress.distanceMeters)
+            let remainingSeconds = targetSeconds - progress.elapsedSeconds
+            var projection = Projection(targetSeconds: targetSeconds, isBehind: false)
+            projection.requiredPace = remainingSeconds > 0 && remainingMeters > 0
+                ? remainingSeconds / (remainingMeters / 1000)
+                : nil
+            if let pace {
+                let projected = progress.elapsedSeconds + remainingMeters / 1000 * pace
+                projection.projectedSeconds = projected
+                // 目標タイムの 1%（最低 5 秒）までの遅れは許す
+                projection.isBehind = projected > targetSeconds + max(5, targetSeconds * 0.01)
+            }
+            return projection
+        case .time(let seconds):
+            let targetMeters = seconds / target.slowestSecondsPerKm * 1000
+            let remainingSeconds = max(0, seconds - progress.elapsedSeconds)
+            let remainingMeters = targetMeters - progress.distanceMeters
+            var projection = Projection(targetMeters: targetMeters, isBehind: false)
+            projection.requiredPace = remainingMeters > 0 && remainingSeconds > 0
+                ? remainingSeconds / (remainingMeters / 1000)
+                : nil
+            if let pace, pace > 0 {
+                let projected = progress.distanceMeters + remainingSeconds / pace * 1000
+                projection.projectedMeters = projected
+                // 目標距離の 1%（最低 20 m）までの不足は許す
+                projection.isBehind = projected < targetMeters - max(20, targetMeters * 0.01)
+            }
+            return projection
+        case .manual:
+            return nil
+        }
     }
 
     /// ステップが本来終わった時刻。時間のステップでは、判定した時刻から超過分をさかのぼる。
@@ -128,7 +194,7 @@ struct GuidedSessionEngine: Sendable {
     }
 
     /// 画面表示用の、今のステップの状態。
-    func status(progress: Progress) -> Status? {
+    func status(progress: Progress, recentPace: Double? = nil) -> Status? {
         guard let current = currentStep else { return nil }
         var status = Status(
             step: current,
@@ -147,6 +213,7 @@ struct GuidedSessionEngine: Sendable {
         case .manual:
             break
         }
+        status.projection = Self.projection(for: current.step, progress: progress, recentPace: recentPace)
         return status
     }
 
@@ -157,7 +224,8 @@ struct GuidedSessionEngine: Sendable {
         var events: [Event] = [.stepCompleted(index: currentIndex)]
         currentIndex += 1
         announced.removeAll()
-        lastPaceAlert = nil
+        lastTargetAlert = nil
+        behindSince = nil
         if let next = currentStep {
             events.append(.stepStarted(next, previousKind: finishedKind))
         } else {
@@ -190,22 +258,39 @@ struct GuidedSessionEngine: Sendable {
         return events
     }
 
-    private mutating func paceFeedback(
+    /// 目標に届かない見込みが続いたときだけ知らせる。
+    /// 走り出しの遅れ・一瞬のペースの上下・ゴール直前では知らせない。
+    private mutating func targetFeedback(
         for current: ScheduledStep,
         progress: Progress,
-        currentPace: Double?,
+        recentPace: Double?,
         at now: Date
     ) -> Event? {
-        guard current.step.kind != .rest,
-              let target = current.step.paceTarget,
-              let pace = currentPace,
-              progress.elapsedSeconds >= paceGracePeriod,
-              !target.contains(pace) else { return nil }
-        if let lastPaceAlert, now.timeIntervalSince(lastPaceAlert) < paceAlertInterval {
+        guard progress.elapsedSeconds >= targetGraceSeconds,
+              progress.distanceMeters >= targetGraceMeters,
+              !isNearEnd(current.step, progress: progress),
+              let projection = Self.projection(for: current.step, progress: progress, recentPace: recentPace),
+              projection.isBehind else {
+            behindSince = nil
             return nil
         }
-        lastPaceAlert = now
-        return .pace(pace < target.fastestSecondsPerKm ? .tooFast : .tooSlow, currentPace: pace)
+        let since = behindSince ?? now
+        behindSince = since
+        guard now.timeIntervalSince(since) >= targetConfirmSeconds else { return nil }
+        if let lastTargetAlert, now.timeIntervalSince(lastTargetAlert) < targetAlertInterval {
+            return nil
+        }
+        lastTargetAlert = now
+        return .behindTarget(requiredPace: projection.requiredPace)
+    }
+
+    /// ゴール直前（残り 150 m・残り 30 秒）は、言われても立て直せないので知らせない。
+    private func isNearEnd(_ step: PlanStep, progress: Progress) -> Bool {
+        switch step.end {
+        case .distance(let meters): return meters - progress.distanceMeters < 150
+        case .time(let seconds): return seconds - progress.elapsedSeconds < 30
+        case .manual: return false
+        }
     }
 }
 

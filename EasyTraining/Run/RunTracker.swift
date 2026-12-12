@@ -40,7 +40,10 @@ final class RunTracker {
     /// メニューランの今のステップの状態（画面表示用）
     func guidedStatus(at date: Date = .now) -> GuidedSessionEngine.Status? {
         guard let guide, let current = guide.currentStep else { return nil }
-        return guide.status(progress: stepProgress(of: current, at: date))
+        return guide.status(
+            progress: stepProgress(of: current, at: date),
+            recentPace: recorder.snapshot(at: date).currentPace
+        )
     }
 
     func snapshot(at date: Date = .now) -> RunRecorder.Snapshot {
