@@ -186,6 +186,17 @@ struct GuidedSpeechTests {
         #expect(SpeechText.text(for: .behindTarget(requiredPace: 310))
                 == "このままでは、目標に届きません。残りは、キロ5分10秒で走りましょう。")
         #expect(SpeechText.text(for: .behindTarget(requiredPace: nil)) == "このままでは、目標には届きません。")
+
+        var projection = GuidedSessionEngine.Projection(targetSeconds: 2520, isBehind: false)
+        projection.projectedSeconds = 2490
+        #expect(SpeechText.text(for: .onTarget(.good, projection: projection, count: 1))
+                == "いいペースです。予想タイムは41分30秒です。このまま行きましょう。")
+        #expect(SpeechText.text(for: .onTarget(.good, projection: projection, count: 2))
+                == "順調です。予想タイムは41分30秒です。このまま行きましょう。")
+        #expect(SpeechText.text(for: .onTarget(.comfortable, projection: projection, count: 3))
+                == "余裕があります。予想タイムは41分30秒です。")
+        #expect(SpeechText.text(for: .onTarget(.recovered, projection: projection, count: 0))
+                == "ペースが戻りました。この調子です。")
         #expect(SpeechText.text(for: .stepCompleted(index: 0)) == nil)
         #expect(SpeechText.text(for: .planCompleted) == "メニュー完了です。")
     }
@@ -261,6 +272,55 @@ struct TargetProjectionTests {
 
         #expect(engine.update(progress: progress(240, 770), currentPace: 340, at: at(240)).isEmpty)
         #expect(engine.update(progress: progress(281, 890), currentPace: 340, at: at(281)).count == 1)
+    }
+
+    @Test("目標を満たせているときは、1km ごとに前向きな声をかける")
+    func encouragementEveryKilometer() {
+        var engine = engineAtTempoStep()
+        #expect(engine.update(progress: progress(90, 290), currentPace: 314, at: at(90)).isEmpty)
+
+        // 1km：目標どおり（予想 2512 秒 ≦ 目標 2520 秒、余裕というほどではない）
+        let first = engine.update(progress: progress(314, 1000), currentPace: 314, at: at(314))
+        guard case .onTarget(.good, let projection, 1)? = first.first else {
+            Issue.record("声かけがありません: \(first)")
+            return
+        }
+        #expect(projection.projectedSeconds == 314 + 7 * 314)
+
+        // 次の 1km までは言わない
+        #expect(engine.update(progress: progress(500, 1600), currentPace: 300, at: at(500)).isEmpty)
+
+        // 2km：目標よりはっきり速い → 余裕があります
+        let second = engine.update(progress: progress(604, 2000), currentPace: 290, at: at(604))
+        guard case .onTarget(.comfortable, _, 2)? = second.first else {
+            Issue.record("声かけがありません: \(second)")
+            return
+        }
+    }
+
+    @Test("遅れていると伝えたあとに戻ったら、戻ったことを伝える")
+    func recoveredAfterBehind() {
+        var engine = engineAtTempoStep()
+        _ = engine.update(progress: progress(200, 650), currentPace: 340, at: at(200))
+        _ = engine.update(progress: progress(220, 710), currentPace: 340, at: at(220))  // 遅れの知らせ
+
+        // 目標どおりに戻っても、20 秒続くまでは言わない
+        #expect(engine.update(progress: progress(300, 950), currentPace: 290, at: at(300)).isEmpty)
+        let events = engine.update(progress: progress(320, 1020), currentPace: 290, at: at(320))
+        guard case .onTarget(.recovered, _, _)? = events.first else {
+            Issue.record("戻ったことの知らせがありません: \(events)")
+            return
+        }
+        #expect(events.count == 1)  // 同じタイミングの 1km の声かけとは重ねない
+    }
+
+    @Test("短いインターバル（1km 以下）では前向きな声かけをしない")
+    func noEncouragementOnShortReps() {
+        var engine = GuidedSessionEngine(plan: PlanTemplates.interval400mX8)
+        _ = engine.start()
+        _ = engine.skip()
+        // 目標どおり（予想 70 + 0.15 × 220 = 103 秒 ≦ 目標 100 秒 + 5 秒）でも、区切り（1km）に届かないので言わない
+        #expect(engine.update(progress: progress(70, 250), currentPace: 220, at: at(70)).isEmpty)
     }
 
     @Test("ゴール直前は知らせない")

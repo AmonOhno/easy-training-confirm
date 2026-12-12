@@ -51,6 +51,23 @@ enum SpeechText {
             return "残り\(duration(TimeInterval(seconds)))。"
         case .countdown(let count):
             return "\(count)"
+        case .onTarget(let feedback, let projection, let count):
+            var forecast = ""
+            if let seconds = projection.projectedSeconds {
+                forecast = "予想タイムは\(duration(seconds.rounded()))です。"
+            } else if let meters = projection.projectedMeters {
+                forecast = "予想距離は\(distance(meters))です。"
+            }
+            switch feedback {
+            case .good:
+                // 毎回同じ言い方にならないよう、順に変える
+                let phrases = ["いいペースです。", "順調です。", "その調子です。"]
+                return phrases[max(0, count - 1) % phrases.count] + forecast + "このまま行きましょう。"
+            case .comfortable:
+                return "余裕があります。" + forecast
+            case .recovered:
+                return "ペースが戻りました。この調子です。"
+            }
         case .behindTarget(let requiredPace):
             guard let requiredPace else { return "このままでは、目標には届きません。" }
             return "このままでは、目標に届きません。残りは、\(pace(requiredPace))で走りましょう。"

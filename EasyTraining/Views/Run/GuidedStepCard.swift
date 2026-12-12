@@ -57,6 +57,12 @@ struct GuidedStepCard: View {
                                 // 色だけに頼らず、言葉でも伝える
                                 Label("遅れ気味", systemImage: "exclamationmark.triangle.fill")
                                     .foregroundStyle(Theme.accent)
+                            } else if projection.projectedSeconds != nil || projection.projectedMeters != nil {
+                                Label(
+                                    GuidedSessionEngine.isComfortable(projection) ? "余裕あり" : "順調",
+                                    systemImage: "checkmark.circle.fill"
+                                )
+                                .foregroundStyle(Theme.accent)
                             }
                         }
                     }
@@ -144,7 +150,9 @@ struct GuidedStepCard: View {
         } else {
             return text
         }
-        text += projection.isBehind ? "、遅れ気味" : "、目標どおり"
+        text += projection.isBehind
+            ? "、遅れ気味"
+            : (GuidedSessionEngine.isComfortable(projection) ? "、余裕あり" : "、順調")
         return text
     }
 }
